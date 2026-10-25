@@ -298,6 +298,10 @@ def create_app(version_dir: Path) -> FastAPI:
     # OFF when GEOEXTRACT_WEB_PASSWORD is unset (local dev). When set, every route needs a
     # session cookie (browser, via /login) or the password as a bearer token (scripts).
     OPEN_PATHS = ("/login", "/healthz")
+    # a refusal must never be cached: the proxy asks /auth before serving the static data
+    # and copies our answer to the browser, which would otherwise keep a 401 for a tile
+    # as long as the data's own cache lifetime and show an empty map after the next login
+    NO_STORE = {"Cache-Control": "no-store"}
 
     @app.middleware("http")
     async def gate(request: Request, call_next):
@@ -311,16 +315,18 @@ def create_app(version_dir: Path) -> FastAPI:
             left = auth.lock_seconds_left(ip)
             if left:
                 return JSONResponse({"detail": f"too many failed attempts, retry in {left}s"},
-                                    status_code=429, headers={"Retry-After": str(left)})
+                                    status_code=429, headers={"Retry-After": str(left), **NO_STORE})
             if auth.check_password(offered, ip):
                 return await call_next(request)
-            return JSONResponse({"detail": "invalid password"}, status_code=401)
+            return JSONResponse({"detail": "invalid password"}, status_code=401, headers=NO_STORE)
         # browsers get the form; programmatic clients get 401 with the how-to
         if "text/html" in request.headers.get("accept", ""):
-            return RedirectResponse("/login", status_code=303)
+            resp = RedirectResponse("/login", status_code=303)
+            resp.headers["cache-control"] = "no-store"   # the class presets no-cache
+            return resp
         return JSONResponse(
             {"detail": "authentication required: send 'Authorization: Bearer <password>'"},
-            status_code=401)
+            status_code=401, headers=NO_STORE)
 
     @app.get("/login", include_in_schema=False)
     def login_form():
@@ -344,7 +350,7 @@ def create_app(version_dir: Path) -> FastAPI:
             left = auth.lock_seconds_left(ip)
             msg = (f"Zu viele Fehlversuche. Erneut möglich in {left} Sekunden."
                    if left else "Falsches Passwort.")
-            return HTMLResponse(auth.login_page(msg), status_code=401)
+            return HTMLResponse(auth.login_page(msg), status_code=401, headers=NO_STORE)
         resp = RedirectResponse("/", status_code=303)
         resp.set_cookie(auth.COOKIE_NAME, auth.make_session(), max_age=auth.SESSION_TTL,
                         httponly=True, samesite="lax",
@@ -358,12 +364,16 @@ def create_app(version_dir: Path) -> FastAPI:
         resp = await call_next(request)
         resp.headers["X-Query-Ms"] = f"{1000 * (time.perf_counter() - t0):.1f}"
         path = request.url.path
+        if resp.headers.get("Cache-Control") == "no-store":
+            return resp          # a refusal of the login gate: never stored, whatever the path
         if path == "/" or path.startswith(("/static/", "/v1/")):
             # page, scripts and API answers must never be served stale from the browser cache
             # (a new index.html with a cached old app.js breaks the map silently)
             resp.headers["Cache-Control"] = "no-cache"
         elif path.startswith("/data/"):
-            resp.headers["Cache-Control"] = "public, max-age=86400"   # tiles / extracts: immutable per version
+            # tiles / extracts: immutable per version; private, so a shared cache never
+            # hands a tile to someone without a session
+            resp.headers["Cache-Control"] = "private, max-age=86400"
         return resp
 
     @app.get("/v1/manifest")

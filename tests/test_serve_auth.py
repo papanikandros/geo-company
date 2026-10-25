@@ -66,3 +66,12 @@ def test_throttle_keys_on_the_proxy_appended_address(gated):
     assert gated.get("/auth", headers={"Authorization": "Bearer open-sesame",
                                         "X-Forwarded-For": "198.51.100.1"}).status_code == 204
     assert auth.client_ip({"x-forwarded-for": "1.1.1.1, 2.2.2.2"}, "-") == "2.2.2.2"
+
+
+def test_refusals_are_never_cacheable(gated):
+    # the proxy copies these to the browser for /data/* - a cached 401 would blank the map
+    assert gated.get("/auth").headers["cache-control"] == "no-store"
+    r = gated.get("/", headers={"Accept": "text/html"}, follow_redirects=False)
+    assert r.headers["cache-control"] == "no-store"
+    assert gated.get("/auth", headers={"Authorization": "Bearer wrong"}).headers["cache-control"] == "no-store"
+    assert gated.post("/login", data={"password": "nope"}, follow_redirects=False).headers["cache-control"] == "no-store"
