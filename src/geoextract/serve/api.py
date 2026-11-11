@@ -14,6 +14,10 @@ GET  /v1/search?q=&limit=  name search (prefix > substring, ≤ 50 hits)
 Formats: ``json`` (records, nested sources as objects), ``geojson`` (points, tier-1
 properties, ≤ SERVE_API_MAX_GEOJSON rows), ``csv`` (tier 1 flat; with ``tier=full`` the
 nested source columns are JSON strings), ``parquet`` (typed, nested for ``tier=full``).
+One csv / parquet download holds at most SERVE_API_MAX_EXPORT_ROWS rows (HTTP 413 above
+that, with a pointer to the precomputed extracts); DuckDB is capped at
+SERVE_API_MEMORY_LIMIT and overflows to SERVE_API_SCRATCH_DIR, where the export files are
+written too.
 Every response carries ``X-Query-Ms``. Polygon queries prefilter on the polygon's bbox in
 SQL and finish with a vectorised point-in-polygon test (shapely) — no DuckDB spatial
 extension needed. The DuckDB connection is shared behind a lock (uvicorn workers = 1).
@@ -52,6 +56,15 @@ class Store:
         self.dir = version_dir
         self.lock = threading.Lock()
         self.con = duckdb.connect()
+        # bounded memory + a writable, disk-backed overflow directory: without them a large
+        # selection either got the process killed (DuckDB's default limit is 80 % of the
+        # machine) or failed on the default overflow dir ".tmp" in a read-only container
+        self.scratch = Path(config.SERVE_API_SCRATCH_DIR or Path(tempfile.gettempdir()) / "geoextract_api")
+        self.scratch.mkdir(parents=True, exist_ok=True)
+        for stale in self.scratch.glob("geoextract_*"):   # exports left behind by a crash
+            stale.unlink(missing_ok=True)
+        self.con.execute(f"SET memory_limit = '{config.SERVE_API_MEMORY_LIMIT}'")
+        self.con.execute(f"SET temp_directory = '{self.scratch / 'duckdb'}'")
         self.manifest = json.loads((version_dir / "manifest.json").read_text(encoding="utf8"))
         self.ui = json.loads((version_dir / "ui.json").read_text(encoding="utf8"))
         self.sector_col = self.ui.get("sector_column", "business_type")
@@ -148,8 +161,22 @@ class Store:
             clauses.append("longitude BETWEEN ? AND ? AND latitude BETWEEN ? AND ?")
             params += [bbox[0], bbox[2], bbox[1], bbox[3]]
         if ids is not None:
-            clauses.append("list_contains(?, id)"); params.append(list(ids))
+            # a join against the table of selected ids, which rows() / export() fill under
+            # the lock (_load_ids). list_contains(?, id) walked the whole list for every row
+            # (4 M rows × the selection size), and a list parameter has no known size, so
+            # the planner put the wide company rows on the memory-hungry side of the join.
+            clauses.append("id IN (SELECT id FROM t_sel)" if len(ids) else "FALSE")
         return (" WHERE " + " AND ".join(clauses)) if clauses else "", params
+
+    def _load_ids(self, ids) -> None:
+        """Fill t_sel with a polygon selection's ids. Call with the lock held, right before
+        the query whose WHERE refers to it (one selection at a time: the lock)."""
+        if ids is not None and len(ids):
+            self.con.execute("CREATE OR REPLACE TEMP TABLE t_sel AS SELECT unnest(?::VARCHAR[]) AS id", [list(ids)])
+
+    def _drop_ids(self) -> None:
+        """Release the selection table (a whole-country selection is 4 M ids). Lock held."""
+        self.con.execute("DROP TABLE IF EXISTS t_sel")
 
     def count(self, where: str, params: list) -> int:
         with self.lock:
@@ -164,18 +191,22 @@ class Store:
         return ", ".join(f'"{f}"' for f in fields)
 
     def rows(self, tier: str, where: str, params: list, limit: int | None, offset: int,
-             fields: list[str] | None = None):
+             fields: list[str] | None = None, ids=None):
         sql = f"SELECT {self.select_list(tier, fields)} FROM t_{tier}{where} ORDER BY state NULLS LAST, district NULLS LAST, id"
         if limit is not None:
             sql += f" LIMIT {int(limit)} OFFSET {int(offset)}"
         with self.lock:
-            cur = self.con.execute(sql, params)
-            cols = [d[0] for d in cur.description]
-            data = cur.fetchall()
+            self._load_ids(ids)
+            try:
+                cur = self.con.execute(sql, params)
+                cols = [d[0] for d in cur.description]
+                data = cur.fetchall()
+            finally:
+                self._drop_ids()
         return cols, data
 
     def export(self, tier: str, fmt: str, where: str, params: list, limit: int | None,
-               offset: int, fields: list[str] | None = None) -> Path:
+               offset: int, fields: list[str] | None = None, ids=None) -> Path:
         """COPY the selection to a temp file (csv / parquet); nested columns → JSON in csv."""
         cols = fields or self.cols[tier]
         self.select_list(tier, fields)   # validates
@@ -183,14 +214,34 @@ class Store:
             sel = ", ".join(f'to_json("{c}") AS "{c}"' if c in self.nested else f'"{c}"' for c in cols)
         else:
             sel = "*"
-        sql = f"SELECT {sel} FROM t_{tier}{where} ORDER BY state NULLS LAST, district NULLS LAST, id"
+        # no ORDER BY: the served files are written in exactly this order (build.py: state,
+        # district, id) and DuckDB keeps the file order (preserve_insertion_order), so the
+        # rows stream straight to the export. Sorting 400 000 rows with their nested source
+        # records needed more memory than the limit allows.
+        sql = f"SELECT {sel} FROM t_{tier}{where}"
+        if ids is not None:
+            # the join against the selected ids does NOT keep the file order (measured:
+            # every row out of place) — sort, or limit / offset pages would overlap
+            sql += " ORDER BY state NULLS LAST, district NULLS LAST, id"
         if limit is not None:
             sql += f" LIMIT {int(limit)} OFFSET {int(offset)}"
-        fd, tmp = tempfile.mkstemp(suffix=f".{fmt}", prefix="geoextract_")
+        fd, tmp = tempfile.mkstemp(suffix=f".{fmt}", prefix="geoextract_", dir=self.scratch)
         os.close(fd)
         opts = "FORMAT CSV, HEADER" if fmt == "csv" else "FORMAT PARQUET, COMPRESSION ZSTD"
-        with self.lock:
-            self.con.execute(f"COPY ({sql}) TO '{tmp}' ({opts})", params)
+        try:
+            with self.lock:
+                self._load_ids(ids)
+                try:
+                    self.con.execute(f"COPY ({sql}) TO '{tmp}' ({opts})", params)
+                finally:
+                    self._drop_ids()
+        except duckdb.Error as err:
+            # out of memory / out of disk: a readable answer instead of a bare HTTP 500
+            Path(tmp).unlink(missing_ok=True)
+            print(f"[serve] export failed: {err}")
+            raise HTTPException(503, "the export could not be produced on the server (out of memory or "
+                                     "disk space) — narrow the selection or use the precomputed "
+                                     "downloads (/v1/extracts)") from err
         return Path(tmp)
 
     def company(self, cid: str) -> dict | None:
@@ -250,14 +301,14 @@ class Store:
         minx, miny, maxx, maxy = geom.bounds
         w = (where + " AND " if where else " WHERE ") + \
             "longitude BETWEEN ? AND ? AND latitude BETWEEN ? AND ?"
-        with self.lock:
+        with self.lock:   # columns as arrays: a list of 4 M row tuples costs about 1 GB
             cand = self.con.execute(
-                f"SELECT id, longitude, latitude FROM t_flat{w}", params + [minx, maxx, miny, maxy]).fetchall()
-        if not cand:
+                f"SELECT id, longitude, latitude FROM t_flat{w}", params + [minx, maxx, miny, maxy]).fetchnumpy()
+        ids = np.asarray(cand["id"], dtype=object)
+        if not len(ids):
             return []
-        ids = np.array([c[0] for c in cand], dtype=object)
-        xs = np.array([c[1] for c in cand], dtype=float)
-        ys = np.array([c[2] for c in cand], dtype=float)
+        xs = np.ma.filled(np.ma.asarray(cand["longitude"], dtype=float), np.nan)
+        ys = np.ma.filled(np.ma.asarray(cand["latitude"], dtype=float), np.nan)
         inside = contains_xy(geom, xs, ys)
         return ids[inside].tolist()
 
@@ -390,7 +441,12 @@ def create_app(version_dir: Path) -> FastAPI:
 
     @app.get("/v1/extracts")
     def extracts(request: Request):
-        base = str(request.base_url).rstrip("/") + "/data/"
+        # behind the proxy the API itself is reached over plain http: take the scheme and
+        # host the client used, or the links come out as http:// and answer with a redirect
+        h = request.headers
+        proto = (h.get("x-forwarded-proto") or request.url.scheme).split(",")[0].strip()
+        host = (h.get("x-forwarded-host") or h.get("host") or request.url.netloc).split(",")[0].strip()
+        base = f"{proto}://{host}/data/"
         out = []
         for f, meta in store.manifest["files"].items():
             if not f.startswith("extracts/"):
@@ -423,15 +479,25 @@ def create_app(version_dir: Path) -> FastAPI:
             raise HTTPException(400, "tier must be flat or full")
         where, params = store.where(state, district, sector, industrial, bbox, ids, display, q)
         if count_only:
-            return {"count": store.count(where, params)}
+            # a polygon selection arrives as the list of its ids, already filtered
+            return {"count": len(ids) if ids is not None else store.count(where, params)}
         if fmt in ("json", "geojson"):
             lim = min(limit or DEFAULT_JSON, MAX_JSON)
             if fmt == "geojson":
-                cols, data = store.rows("flat", where, params, lim, offset)
+                cols, data = store.rows("flat", where, params, lim, offset, ids=ids)
                 return JSONResponse(_geojson(cols, data), media_type="application/geo+json")
-            cols, data = store.rows(tier, where, params, lim, offset, fields)
+            cols, data = store.rows(tier, where, params, lim, offset, fields, ids=ids)
             return JSONResponse([{c: _jsonable(v) for c, v in zip(cols, row)} for row in data])
-        tmp = store.export(tier, fmt, where, params, limit, offset, fields)
+        # csv / parquet are produced on the fly: bounded, the big cuts exist precomputed
+        total = len(ids) if ids is not None else store.count(where, params)
+        wanted = min(max(total - offset, 0), limit) if limit is not None else max(total - offset, 0)
+        cap = config.SERVE_API_MAX_EXPORT_ROWS
+        if wanted > cap:
+            raise HTTPException(413, f"this selection has {wanted:,} companies; a download on the fly is "
+                                     f"limited to {cap:,}. Narrow the selection, or take the precomputed "
+                                     "files per state and sector (\"Downloads\" on the map, GET /v1/extracts), "
+                                     "or page through it with limit= and offset=.")
+        tmp = store.export(tier, fmt, where, params, limit, offset, fields, ids=ids)
         stamp = _dt.datetime.now(_dt.UTC).strftime("%Y%m%d-%H%M%S")
         fname = f"geoextract_{store.manifest['scope']}_{tier}_{stamp}.{fmt}"
         media = "text/csv" if fmt == "csv" else "application/vnd.apache.parquet"
@@ -466,7 +532,8 @@ def create_app(version_dir: Path) -> FastAPI:
         disp = _display(display) or (body.get("display") if isinstance(body, dict) else None)
         where, params = store.where(state, district, sector, industrial, display=disp)
         ids = store.ids_in_polygon(geom, where, params)
-        return _selection(request, state, district, sector, industrial, None, tier, format, limit,
+        # the polygon's bounding box again as a plain filter: fewer rows reach the id join
+        return _selection(request, state, district, sector, industrial, list(geom.bounds), tier, format, limit,
                           offset, count_only, ids=ids, display=disp, fields=_fields(fields))
 
     @app.get("/v1/companies/{cid:path}")

@@ -22,7 +22,8 @@ RUN pip install --no-cache-dir -r requirements-serve.txt
 COPY pyproject.toml README.md ./
 COPY src ./src
 RUN pip install --no-cache-dir --no-deps .
-RUN useradd -r -u 10001 geoextract && mkdir -p /data && chown geoextract /data
+# /scratch: DuckDB overflow + export files; a volume mounted there inherits this ownership
+RUN useradd -r -u 10001 geoextract && mkdir -p /data /scratch && chown geoextract /data /scratch
 USER geoextract
 VOLUME ["/data"]
 EXPOSE 8791

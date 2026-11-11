@@ -44,7 +44,13 @@ Parameters: `state`, `district` (5-digit AGS or name), `sector` (business type t
 `nace_section` letter once Part C lands), `industrial=true`, `bbox=minx,miny,maxx,maxy`,
 `tier=flat|full`, `format=json|geojson|csv|parquet`, `fields=` (column subset), `q=` (name
 contains), `limit` / `offset`, `count_only=true`. JSON/GeoJSON answers are capped at 50 000
-rows; csv and parquet stream the whole selection.
+rows; one csv / parquet download holds at most 500 000 rows (`GEOEXTRACT_API_MAX_EXPORT_ROWS`).
+A larger selection is answered with HTTP 413 and a message: take the precomputed state ×
+sector files from `/v1/extracts`, or page through it with `limit` / `offset` (the row order
+is fixed: state, district, id). The API's database memory is capped
+(`GEOEXTRACT_API_MEMORY_LIMIT`, default 3GB; the German version needs about 1.5 GB at rest)
+and overflows, like the export files, to `GEOEXTRACT_API_SCRATCH_DIR` — a disk volume in
+the container, never its memory-backed `/tmp`.
 
 Python:
 

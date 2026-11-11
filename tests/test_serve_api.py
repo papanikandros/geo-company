@@ -128,3 +128,39 @@ def test_fields_q_and_search_columns(client):
     assert csv.splitlines()[0] == "id,name" and "Kiosk Ali" in csv
     hit = client.get("/v1/search", params={"q": "kiosk"}).json()[0]
     assert hit["business_type"] == "shop" and "source" in hit and "grounds_area_m2" in hit
+
+
+def test_export_limit_scratch_and_links(client, monkeypatch):
+    from geoextract import config
+
+    store = client.app.state.store
+    # exports and DuckDB's overflow share one writable, disk-backed directory
+    assert store.scratch.is_dir()
+    assert store.con.execute("SELECT current_setting('temp_directory')").fetchone()[0].startswith(str(store.scratch))
+    # an export is not sorted again: it must come out in the order of the json answer
+    order = [x["id"] for x in client.get("/v1/companies", params={"fields": "id"}).json()]
+    assert client.get("/v1/companies", params={"format": "csv", "fields": "id"}).text.split()[1:] == order
+    pq = pd.read_parquet(io.BytesIO(client.get("/v1/companies", params={"format": "parquet", "tier": "full"}).content))
+    assert pq["id"].tolist() == order
+    everywhere = {"type": "Polygon", "coordinates": [[[8, 53], [9.5, 53], [9.5, 54], [8, 54], [8, 53]]]}
+    r = client.post("/v1/companies/query", params={"format": "csv", "fields": "id"}, json=everywhere)
+    assert r.text.split()[1:] == order                            # a drawn area: sorted explicitly
+    # row limit of an on-the-fly download: refused with a readable message, json unaffected
+    monkeypatch.setattr(config, "SERVE_API_MAX_EXPORT_ROWS", 2)
+    r = client.get("/v1/companies", params={"format": "csv"})
+    assert r.status_code == 413 and "limited to 2" in r.json()["detail"] and "/v1/extracts" in r.json()["detail"]
+    assert client.get("/v1/companies", params={"format": "parquet", "state": "Bremen"}).status_code == 200
+    assert client.get("/v1/companies", params={"format": "csv", "limit": 2}).status_code == 200   # paging
+    assert len(client.get("/v1/companies").json()) == 3
+    poly = {"type": "Polygon", "coordinates": [[[8, 53], [9.5, 53], [9.5, 54], [8, 54], [8, 53]]]}
+    n = client.post("/v1/companies/query", params={"count_only": "true"}, json=poly).json()["count"]
+    assert n == len(client.post("/v1/companies/query", json=poly).json()) == 3
+    assert client.post("/v1/companies/query", params={"format": "csv"}, json=poly).status_code == 413
+    assert not list(store.scratch.glob("geoextract_*"))          # every export file is removed again
+    # an empty polygon selection is an empty answer, not an error
+    far = {"type": "Polygon", "coordinates": [[[1, 1], [2, 1], [2, 2], [1, 2], [1, 1]]]}
+    assert client.post("/v1/companies/query", json=far).json() == []
+    assert client.post("/v1/companies/query", params={"count_only": "true"}, json=far).json() == {"count": 0}
+    # links follow the scheme and host the client used at the proxy
+    ex = client.get("/v1/extracts", headers={"x-forwarded-proto": "https", "x-forwarded-host": "map.example"}).json()
+    assert ex[0]["url"].startswith("https://map.example/data/extracts/")

@@ -114,6 +114,18 @@ business emails only (GDPR).
   2 906 MB complete from z12 (2026-09-22), 4 139 625 points + 1 355 820 register companies +
   601 034 site polygons; PfA potentials nested in the full tier. Push: `PUSH_BUILT=1
   scripts/serve_push.sh badserver1:/opt/geo-company DE` then restart the api container.
+- **Download crash fixed 2026-11-11 (live on badserver1):** a large area selection got the API
+  killed for memory 8 times (DuckDB default limit = 80 % of the machine; exports written to
+  the memory-backed `/tmp`) and then returned HTTP 500 (overflow dir `.tmp` on a read-only
+  root). Now: `SERVE_API_MEMORY_LIMIT` 3GB (2GB was too little — the id/display tables take
+  ~1.5 GB at rest), overflow + export files on the disk volume `api-scratch:/scratch`,
+  on-the-fly csv/parquet capped at `SERVE_API_MAX_EXPORT_ROWS` 500 000 (HTTP 413 + pointer to
+  `/v1/extracts`), filtered exports unsorted (files are already in state/district/id order),
+  polygon selections via temp table `t_sel` + explicit sort, page shows the error instead of
+  saving it as a file, `/v1/extracts` links follow `X-Forwarded-Proto`. Peak 3.7 GB under
+  load. Code deploy without a commit: rsync the changed files, `docker compose build api`,
+  `docker compose up -d api` (the server checkout then shows them as modified until the
+  commit is pulled: `git checkout -- . && git pull` there).
 - A0–A5 + B1 (IED) + B2 (Abwärme/PfA) + B3 (Overture) + B5 (MaStR, B5.1 refactor) done:
   DE table **4 139 625 companies** (2026-09-04, after items 4 + 5), 5 sources, `is_industrial`
   ≈ 370 k. B4 (Foursquare) deferred as redundant.
@@ -504,6 +516,29 @@ bibliography.bib). Each todo is a proposal — nothing here is implemented witho
 - [ ] **Cheap completeness QA layer**: per-grid-cell expected-density proxy à la Herfort et al.
       (notes/herfort2023.md; W-European urban OSM near saturation, rural unproven) to flag cells where
       our company density is implausibly low.
+- [ ] **EU State Aid Transparency (TAM) as a NACE reference/eval set — ANALYSE FIRST, do not build**
+      (raised 2026-09-28 from the zz-scraper ontology research). `webgate.ec.europa.eu/competition/
+      transparency/public` publishes every individual state aid award **above EUR 100 000** since
+      2014-07-01; Germany publishes there rather than nationally. Mandated fields per award
+      (GBER Reg. 651/2014 Annex III): beneficiary name + national identifier, SME/large, region as
+      **NUTS 2**, sector as **NACE group (3-digit)**, aid element as an EUR range, aid instrument,
+      date of granting, objective, granting authority, and the SA number of the scheme.
+      Why it is tempting: an officially assigned sector code per named German company, i.e. free
+      labels for the C-phase classifier.
+      Why it probably does not fit — verify each before spending time:
+      - granularity is **3-digit NACE group**, we need the **4-digit class**; the record cannot be
+        refined to 4 digits;
+      - coverage is only large state aid recipients (>100k, no de-minimis — that moves to the separate
+        eAidRegister from 2026-01-01), so it is a small, non-random slice skewed to manufacturing,
+        energy and regional-aid recipients;
+      - **no website/domain field**, so the only join to our layer is fuzzy legal-name matching,
+        with one row per award and per-authority spellings;
+      - bulk access unconfirmed: the public search is a POST form, the result page did not render in
+        an earlier probe, and no dataset licence is stated (only the generic EC legal notice).
+      Realistic verdict to test: useful as a **small evaluation set** for 3-digit accuracy where truth
+      exists, not as a data layer or a classification source. Decide with numbers: how many German
+      beneficiaries are extractable, how many name-match our companies, and what the 3-digit
+      agreement is on that overlap.
 - [ ] Opportunistic enrichment: `bundesAPI/handelsregister` CLI for HR numbers (≤60 req/h limit);
       check `okfde/offeneregister.de` dump freshness first.
 

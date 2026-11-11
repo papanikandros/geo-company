@@ -33,7 +33,17 @@ services:
     restart: unless-stopped
     read_only: true
     tmpfs:
-      - /tmp            # csv / parquet exports are written here before streaming
+      - /tmp:size=64m   # memory-backed, so kept small: nothing large may be written here
+    environment:        # replaces the common block (a YAML merge does not combine maps)
+      GEOEXTRACT_DATA_DIR: /data
+      # on DISK: DuckDB's overflow files + the csv / parquet exports before streaming.
+      # In the memory-backed /tmp a large export counted as memory twice and got the
+      # process killed (2026-11-11).
+      GEOEXTRACT_API_SCRATCH_DIR: /scratch
+      GEOEXTRACT_API_MEMORY_LIMIT: ${API_MEMORY_LIMIT:-3GB}   # DE needs ~1.5 GB at rest
+    volumes:
+      - ./data:/data
+      - api-scratch:/scratch
     ports:
       - "127.0.0.1:${API_PORT:-8791}:8791"   # localhost only; the proxy reaches it over the network below
     networks:
@@ -48,6 +58,9 @@ services:
     command: ["serve", "build", "--scope", "${SCOPE:-DE}", "--force"]
     networks:
       - proxy
+
+volumes:
+  api-scratch:          # emptied of leftover exports at every API start
 
 networks:
   proxy:

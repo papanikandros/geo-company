@@ -716,9 +716,17 @@
       var req = query ? fetch(API + "/companies?" + regionParams().concat(fmtParam, ["q=" + encodeURIComponent(query)]).join("&"))
                       : post(selected.geometry, fmtParam);
       $("pv-download").disabled = true;
-      req.then(function (r) { return r.blob(); }).then(function (blob) {
+      req.then(function (r) {
+        // a refusal or a failure is a message for the user, never a file to save
+        if (!r.ok) return r.text().then(function (t) {
+          var msg = t; try { msg = JSON.parse(t).detail || t; } catch (e) { /* plain text */ }
+          throw new Error("Download failed (" + r.status + "): " + String(msg).slice(0, 400));
+        });
+        return r.blob();
+      }).then(function (blob) {
         var a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click(); URL.revokeObjectURL(a.href);
-      }).finally(function () { $("pv-download").disabled = false; });
+      }).catch(function (e) { showError(e.message); })
+        .finally(function () { $("pv-download").disabled = false; });
     };
 
     // ---- PNG export of the current view ------------------------------------------------------

@@ -509,6 +509,21 @@ WEBSITE_DIRECTORY_NAME_RATIO = 0.9      # distinct names / rows
 WEBSITE_DIRECTORY_MAX_BRAND_SHARE = 0.3  # share of name keys containing the brand label
 WEBSITE_TRACKING_PARAMS = ("utm_", "fbclid", "gclid", "mc_cid", "mc_eid", "ref")
 
+# --- Serve API limits (2026-11-11: large selections ran the 7.7 GB server out of memory) ------
+# DuckDB's default is 80 % of the machine's memory — more than the server has free next to
+# its other services; anything above this limit spills to SERVE_API_SCRATCH_DIR instead.
+# Measured on the DE version (4.1 M companies): the id and display tables the API keeps in
+# memory take about 1.5 GB of it, so 2 GB left too little room for a 400 000-row export
+# with nested sources; with 3 GB the process peaks near 4.5 GB.
+SERVE_API_MEMORY_LIMIT = os.environ.get("GEOEXTRACT_API_MEMORY_LIMIT", "3GB")
+# Disk-backed and writable: DuckDB's overflow files and the csv / parquet export files.
+# Empty → "<system temp dir>/geoextract_api". In the container: a volume (docker-compose.yml);
+# its /tmp is a memory-backed tmpfs, where every exported byte would count as memory again.
+SERVE_API_SCRATCH_DIR = os.environ.get("GEOEXTRACT_API_SCRATCH_DIR", "")
+# Most rows of one on-the-fly csv / parquet download; larger selections are answered with
+# HTTP 413 and pointed to the precomputed extracts (state × sector files, /v1/extracts).
+SERVE_API_MAX_EXPORT_ROWS = int(os.environ.get("GEOEXTRACT_API_MAX_EXPORT_ROWS", "500000"))
+
 # --- Serve build (queue item 7, serve-plan.md S1) -------------------------------------------
 SERVE_PUBLIC_DROP = {"email", "geometry"}          # never in a public download
 SERVE_EXTRA_PUBLIC = ["website_kind", "website_host", "website_listing", "website_source",
