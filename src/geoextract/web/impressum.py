@@ -408,7 +408,7 @@ def process_host(session: requests.Session, host: str, courts: set[str] | None =
     imprint_text, imprint_url = None, None
     for url in links[:2]:
         got = fetch_html(session, url)
-        if got and got[2] < 400:
+        if got and got[2] < 400 and not got[1].lstrip().startswith("%PDF"):   # a PDF imprint reads as byte soup
             imprint_text, imprint_url = page_text(got[1]), got[0]
             break
     if imprint_text is None:
@@ -487,6 +487,8 @@ def write_row(gdf: pd.DataFrame, i, rec: dict, v: str, today: str) -> None:
     stage and the discovery routes that verify through it)."""
     gdf.at[i, "website_verified"] = v
     gdf.at[i, "website_verified_at"] = today
+    if "website_relation" in gdf.columns and v in ("name+plz", "name"):
+        gdf.at[i, "website_relation"] = "own"      # stage 3e column: a verified site is the company's own
     if rec.get("status") == "ok_redirected" and v in ("name+plz", "name") and isinstance(rec.get("final_host"), str):
         keep_replaced(gdf, i)
         gdf.at[i, "website"] = f"https://{rec['final_host']}"      # the company moved domains: keep the site it forwards to

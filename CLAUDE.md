@@ -108,6 +108,39 @@ business emails only (GDPR).
 
 ## Status snapshot (2026-09-04 — details in Claude's project memory)
 
+- **Website push 2026-12-03 (stages 3e + 3f + Serper; DE table, served on badserver1):**
+  new contract column `website_relation` (`own` | `group` = site of the parent / manager;
+  NULL = unknown) and `website_kind = group`.
+  - Stage 3e `geoextract web contact` (`web/contact.py`): website from the company's own
+    contact data — e-mail domain (learned + static mail-provider exclusion, installer /
+    adviser filter), phone → unique host, exact name = legal name of exactly one cached
+    imprint (one-word names need the imprint's town). DE `--all`: 62 389 hosts fetched in
+    1.8 h; written e-mail own 20 892 / group 12 145, phone 5 335, imprint name 3 356.
+    Hand check (100 per route): e-mail ≈ 96–97 % right site, phone ≈ 99 %.
+  - Stage 3f `geoextract web siblings --source abwaerme` (`web/siblings.py`, no network):
+    `same_name` (identical name, donors agree on one domain) 357 rows; `group_name` (name
+    starts with a brand word whose rows agree on the domain that IS that word: Kaufland
+    528 sites, Handelshof, Edeka, Iqony, Xella …) 604 rows. Only run for PfA so far.
+  - Search: the free engines behind SearXNG now block badserver1 as well (half of the
+    answers failed within an hour; container `geo-searxng` there, tunnel on port 8889).
+    **Serper** (serper.dev, paid Google results, key `SERPER_API_KEY` in `.env`) is wired
+    into `web/search.py`: `GEOEXTRACT_SEARCH_BACKEND=serper`, own cache
+    `web/search_cache_serper.parquet`, one query per company
+    (`GEOEXTRACT_SEARCH_MAX_QUERIES`), per-run limit `GEOEXTRACT_SERPER_BUDGET` (1 000).
+    Trial on 60 known sites: right site first 52 (SearXNG 52), 1.5 s per query, no
+    failures; the September ranker works unchanged on its results. Second acceptance tier
+    in `search.run`: confident ranker + host label starting with one of the first two name
+    words → `own`, or `group` when the imprint names another entity. 877 of the 2 500 free
+    queries used; the 50-dollar pack (50 000 queries) would cover the ≈ 15 000 MaStR
+    operators still without a site (expected hit rate about a third).
+  - Numbers: MaStR rows with website 40 937 → **54 865 of 89 234** (61.5 %); with WZ code
+    and website 34 108 → **45 453 of 72 234** (own confirmed 31 689, group 9 021);
+    operators with WZ + website 21 171 → 28 422 of 46 752. Whole table 2 518 040 →
+    2 559 849 websites; industrial rows 129 063 → 145 211. PfA: see item 6d.
+  - Run commands with variables through a script file (`export …` lines), never as a
+    `VAR=… cmd` prefix. Backups: `companies_merged_DE_*.pre_contact.parquet`,
+    `*.pre_serper.parquet`, `web/impressum_cache.pre_contact.parquet`.
+
 - **Item 6 (register + website) DONE for DE 2026-09-20; served DE map live on badserver1**
   (`companies.bestdomaininthesolarsystem.com`, single-password login gate incl. the static
   data via Caddy `forward_auth` → `/auth`, 2026-09-28; `GEO_SCOPE=DE`): 9 GB version, tiles
@@ -302,6 +335,30 @@ needs its own go with the volume stated first (golden rule 3).
    brand:wikidata 136 037 rows, Overture brands 33 438); fetch the ~45 k items (CC0, tens of
    MB, needs a go) for website, industry, LEI → GLEIF join, legal form, parent; write back
    with `wd_*` provenance; optional coordinate layer via SPARQL for validation.
+   **6d PfA websites to 100 % (user goal 2026-12-03; todo, steps need a go):** PfA
+   (Plattform für Abwärme, the waste-heat platform) = 5 928 sites / 3 745 distinct company
+   names; website on 3 534 sites (60 %) / 2 702 names (72 %) before the contact-data run of
+   2026-12-03. Missing: 2 394 sites, of which 430 belong to a name that has a site at
+   another location and 1 964 to the 1 043 names with none (61 "Kaufland Vertrieb …"
+   companies = 528 sites; 236 names with an e-mail domain; 553 names with neither e-mail
+   nor phone; 474 names searched in September without result, 569 never searched).
+   **State 2026-12-03 after steps 1–4: 5 278 of 5 928 sites (89 %), 3 313 of 3 745 names
+   (88.5 %); 432 names / 650 sites still without a website.**
+   - [x] 1. Copy within a company — DONE 2026-12-03 (`web siblings`, `same_name`: 357 rows;
+         64 sites left where the donors disagree or the donor site is dead / unconfirmed).
+   - [x] 2. Contact-data step results — DONE 2026-12-03 (names 2 702 → 2 890).
+   - [x] 3. Group rule — DONE 2026-12-03 (`web siblings`, `group_name`: 604 rows, Kaufland
+         528). Elis, Saint-Gobain, Helios, BASF, Linde did not pass (too few rows whose
+         domain is exactly the brand word) — left for step 5.
+   - [x] 4. Serper search — DONE 2026-12-03: 757 queries (one per name), 309 sites written
+         (209 own, 77 group, 23 unconfirmed because the site refused our fetch); names
+         2 890 → 3 199.
+   - [ ] 5. Leftover 432 names: a second Serper query each (name + "impressum", ≈ 430
+         queries of the ≈ 1 620 free ones left), then hand-check the rest: record the site,
+         or "no website exists" as an explicit result — 100 % means every PfA company has
+         an own site, a group site or that verdict.
+   - [ ] 6. Also re-check the ≈ 760 present PfA websites that are unconfirmed, dead or name
+         another company.
 7. **Serve the merged table: public map + API (user decisions 2026-09-07) — replaces the
    "share the data state" item.** Plan: `serve-plan.md` (authoritative). Decisions: public
    access; deploy on BOTH a small VPS (Hetzner-class, also the future unmetered worker) and

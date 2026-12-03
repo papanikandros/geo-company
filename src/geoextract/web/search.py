@@ -55,8 +55,46 @@ FEATURES = ["sim_title", "sim_host", "sim_snippet", "city_in", "plz_in", "street
 _BLOCK_TLDS = {"wikipedia.org", "wikidata.org", "openstreetmap.org", "google.com", "google.de", "bing.com"}
 
 
+# Second search source (2026-12-03): Serper (serper.dev), a paid service that returns Google
+# results as JSON — one credit per query, no blocking. The free engines behind SearXNG block
+# every address within hours (the laptop, then the server), so a long run needs this.
+# GEOEXTRACT_SEARCH_BACKEND=serper switches to it; the key is SERPER_API_KEY (environment or
+# the project's .env). Its answers live in their own cache file: a query that the free
+# engines answered badly is asked again, and the two sources never mix under one key.
+SERPER_URL = "https://google.serper.dev/search"
+SERPER_QPS = float(os.environ.get("GEOEXTRACT_SERPER_QPS", "5"))
+_SERPER_SPENT = 0            # queries sent in this process (the budget counts these)
+
+
+def backend() -> str:
+    return os.environ.get("GEOEXTRACT_SEARCH_BACKEND", "searx").strip().lower()
+
+
+def max_queries() -> int:
+    """Queries per company: every query costs a credit at Serper, and the first one (name +
+    municipality) found the site in 52 of 60 known cases — so one there, all four on SearXNG."""
+    return int(os.environ.get("GEOEXTRACT_SEARCH_MAX_QUERIES", "1" if backend() == "serper" else "4"))
+
+
+def serper_budget() -> int:
+    """Upper limit of paid queries per process — a run stops asking when it is reached."""
+    return int(os.environ.get("GEOEXTRACT_SERPER_BUDGET", "1000"))
+
+
+def _serper_key() -> str:
+    k = os.environ.get("SERPER_API_KEY")
+    env = Path(".env")
+    if not k and env.exists():
+        for line in env.read_text().splitlines():
+            if line.strip().startswith("SERPER_API_KEY"):
+                k = line.split("=", 1)[1].strip().strip('"').strip("'")
+    if not k:
+        raise RuntimeError("GEOEXTRACT_SEARCH_BACKEND=serper needs SERPER_API_KEY (environment or ./.env)")
+    return k
+
+
 def cache_parquet(data_root: Path) -> Path:
-    p = data_root / "geoextract" / "web" / "search_cache.parquet"
+    p = data_root / "geoextract" / "web" / ("search_cache_serper.parquet" if backend() == "serper" else "search_cache.parquet")
     p.parent.mkdir(parents=True, exist_ok=True)
     return p
 
@@ -89,7 +127,7 @@ def queries(name: object, legal_name: object, city: object, district: object, st
         out.append(f"{_clean(name)} {muni}".strip())
     if _clean(street):
         out.append(f"{base} {_clean(street)}")
-    return out[:4]
+    return out[:min(4, max_queries())]
 
 
 # --- search with cache -----------------------------------------------------------------------
@@ -159,10 +197,46 @@ def relevant(q: str, results: list[dict]) -> bool:
     return False
 
 
+class SearchStop(RuntimeError):
+    """The paid source cannot answer any more (budget reached, key refused, credits gone)."""
+
+
+def serper_one(session: requests.Session, q: str) -> list[dict] | None:
+    """Google results of one query through Serper, in the shape of the SearXNG results
+    (url, title, content, engines, rank). None on a network error (not cached); SearchStop
+    when the budget of this run is used up or the service refuses the key."""
+    global _SERPER_SPENT
+    if _SERPER_SPENT >= serper_budget():
+        raise SearchStop(f"Serper budget of {serper_budget()} queries reached (GEOEXTRACT_SERPER_BUDGET)")
+    _SERPER_SPENT += 1
+    try:
+        r = session.post(SERPER_URL, headers={"X-API-KEY": _serper_key(), "Content-Type": "application/json"},
+                         json={"q": q, "gl": "de", "hl": "de", "num": 10}, timeout=30)
+    except requests.RequestException:
+        return None
+    if r.status_code in (400, 401, 402, 403):
+        raise SearchStop(f"Serper refused the request (HTTP {r.status_code}): {r.text[:120]}")
+    if r.status_code != 200:
+        return None
+    try:
+        data = r.json()
+    except ValueError:
+        return None
+    out = []
+    for i, res in enumerate(data.get("organic") or [], 1):
+        url = res.get("link")
+        if isinstance(url, str) and url.startswith("http"):
+            out.append({"url": url, "title": res.get("title") or "", "content": res.get("snippet") or "",
+                        "engines": ["google"], "rank": int(res.get("position") or i)})
+    return out
+
+
 def search_one(session: requests.Session, q: str, engines: str | None = None) -> list[dict] | None:
     """SearXNG JSON results of one query: url, title, content, engines, rank (1-based).
     None when the request failed or no engine delivered because of blocking / timeouts —
     such an answer is NOT cached (it says nothing about the query)."""
+    if backend() == "serper":
+        return serper_one(session, q)
     params = {"q": q, "format": "json", "language": "de-DE"}
     if engines:
         params["engines"] = engines
@@ -327,6 +401,24 @@ def _company_rows(gdf: pd.DataFrame, verified: bool, industrial_only: bool) -> p
     return gdf[need]
 
 
+LABEL_P = 0.5            # ranker probability a label-confirmed site needs
+LABEL_P_BLOCKED = 0.8    # … and when the site refused our fetch, so nothing else is known
+
+
+def brand_label(host: object, name: object, places: set[str]) -> bool:
+    """The registered host label STARTS with one of the first two words of the company's
+    name — a distinctive word of ≥ 5 letters that is not a place: ``adient.com`` for
+    "Adient Ltd. & Co. KG", but not ``eisenach.life`` for "AAM Eisenach Driveline GmbH",
+    ``fleischwirtschaft.de`` for "Danish Crown Teterower Fleisch GmbH" (a late, generic
+    word) or ``jobs-oberlausitz.de`` for "Ziegelwerk Oberlausitz GmbH" (review 2026-12-03)."""
+    if not isinstance(host, str) or not host:
+        return False
+    label = _registered(host[4:] if host.startswith("www.") else host).split(".")[0].replace("-", "")
+    toks = [t for t in name_tokens(name)[:2] if len(t) >= 5 and t not in impressum._HOST_GENERIC and t not in places
+            and not t.startswith("deutsch")]
+    return any(label.startswith(t) for t in toks)
+
+
 def _legal(r) -> object:
     for c in ("legal_name", "hr_name"):
         v = r.get(c)
@@ -383,7 +475,9 @@ def _collect(data_root: Path, rows: pd.DataFrame, tag: str, batch: int = 100) ->
     run (the cache keeps everything answered). Returns per-row results + host frequency."""
     cache = SearchCache(data_root)
     session = requests.Session()
-    engines = os.environ.get("GEOEXTRACT_SEARX_ENGINES")
+    paid = backend() == "serper"
+    engines = None if paid else os.environ.get("GEOEXTRACT_SEARX_ENGINES")
+    qps = SERPER_QPS if paid else QPS
     per_row, t0, n_q, n_fail, bad_batches = {}, time.time(), 0, 0, 0
     idx = list(rows.index)
     try:
@@ -392,8 +486,18 @@ def _collect(data_root: Path, rows: pd.DataFrame, tag: str, batch: int = 100) ->
             qmap = {i: queries(rows.at[i, "name"], _legal(rows.loc[i]), rows.at[i, "address_city"],
                                rows.at[i, "district"], rows.at[i, "address_street"]) for i in chunk}
             todo = sorted({q for qs in qmap.values() for q in qs if cache.get(q) is None})
-            fails = run_batch(session, cache, todo, QPS, engines)
-            while len(todo) >= 20 and fails > len(todo) / 2:   # a block, not the noise of a tiny batch
+            try:
+                fails = run_batch(session, cache, todo, qps, engines)
+            except SearchStop as stop:     # budget or key: keep what is answered, go on with the cache
+                print(f"[search:{tag}] {stop} — continuing with the cached answers only")
+                for i, qs in qmap.items():
+                    per_row[i] = {q: cache.get(q) for q in qs if cache.get(q) is not None}
+                for i in idx[b + batch:]:
+                    qs = queries(rows.at[i, "name"], _legal(rows.loc[i]), rows.at[i, "address_city"],
+                                 rows.at[i, "district"], rows.at[i, "address_street"])
+                    per_row[i] = {q: cache.get(q) for q in qs if cache.get(q) is not None}
+                break
+            while not paid and len(todo) >= 20 and fails > len(todo) / 2:   # a block, not the noise of a tiny batch
                 # the engine refuses: wait a block out (a long run must survive it), retry the
                 # batch; give up only after six blocked waits in a row (≈ 1.5 h without answers)
                 bad_batches += 1
@@ -403,7 +507,7 @@ def _collect(data_root: Path, rows: pd.DataFrame, tag: str, batch: int = 100) ->
                       f"(wait {bad_batches} of 6)")
                 time.sleep(BLOCK_WAIT)
                 todo = [q for q in todo if cache.get(q) is None]
-                fails = run_batch(session, cache, todo, QPS, engines)
+                fails = run_batch(session, cache, todo, qps, engines)
             bad_batches = 0
             n_q += len(todo) - fails
             n_fail += fails
@@ -497,7 +601,10 @@ def train(data_root: Path, scope: str, industrial_only: bool = False, limit: int
 
 
 def run(data_root: Path, scope: str, industrial_only: bool = True, limit: int | None = None, topk: int = 3,
-        threshold: float = 0.3, workers: int = 8, dry_run: bool = False, register_backed: bool = False) -> pd.DataFrame:
+        threshold: float = 0.3, workers: int = 8, dry_run: bool = False, register_backed: bool = False,
+        source: str | None = None, ids: set[str] | None = None) -> pd.DataFrame:
+    """``source`` (rows whose ``source`` names that dataset, e.g. ``mastr``) and ``ids``
+    narrow the run to a part of the table; rows outside it keep what an earlier run found."""
     import geopandas as gpd
     import joblib
 
@@ -506,13 +613,21 @@ def run(data_root: Path, scope: str, industrial_only: bool = True, limit: int | 
     impressum.ensure_columns(gdf)
     if "website_score" not in gdf.columns:
         gdf["website_score"] = pd.array([None] * len(gdf), dtype="Float64")
-    prev = gdf["website_source"] == "search"
-    if prev.any():
+    part = pd.Series(True, index=gdf.index)
+    if source:
+        part &= gdf["source"].astype("string").str.contains(source, regex=False).fillna(False)
+    if ids is not None:
+        part &= gdf["id"].isin(ids)
+    prev = (gdf["website_source"] == "search") & part
+    if prev.any() and not dry_run:
         for c in ["website", "website_host", "website_kind", "website_source", "website_verified", "website_verified_at",
                   "website_score", "legal_name", "website_replaced", "website_replaced_source"] + impressum.EXTRA_COLUMNS:
             gdf.loc[prev, c] = pd.NA
+        if "website_relation" in gdf.columns:
+            gdf.loc[prev, "website_relation"] = pd.NA
         print(f"[search] reset {int(prev.sum())} rows of an earlier run")
     rows = _company_rows(gdf, verified=False, industrial_only=industrial_only)
+    rows = rows[part.loc[rows.index]]
     if register_backed:   # the confirmed firms first: rows joined to a register company (exact or by name)
         rows = rows[rows["hr_id"].notna()] if "hr_id" in rows.columns else rows.iloc[0:0]
         print(f"[search] register-backed residual: {len(rows)} companies")
@@ -547,7 +662,8 @@ def run(data_root: Path, scope: str, industrial_only: bool = True, limit: int | 
     recs = impressum.fetch_hosts(data_root, hosts, workers=workers, tag="search")
     today = time.strftime("%Y-%m-%d")
     rank = {"name+plz": 0, "name": 1}
-    n_fill, verdicts = 0, {}
+    n_fill, verdicts, tiers = 0, {}, {}
+    from . import contact
     for i, hs in cand.items():
         best = None
         for host, p in hs:
@@ -559,18 +675,38 @@ def run(data_root: Path, scope: str, industrial_only: bool = True, limit: int | 
             if v in rank and ccindex.accept(rec, v, rows.at[i, "name"], host.split(".")[0]) \
                     and (best is None or rank[v] < rank[best[1]]):
                 best = (host, v, rec, p)
+        rel = "own"
+        if best is None:
+            # second tier (2026-12-03): the imprint of a corporate site names the parent
+            # ("Aptiv Services Deutschland GmbH" → aptiv.com, imprint "Aptiv PLC"), so the
+            # strict rule above rejects it. Accepted when the ranker is confident AND the
+            # host label carries a distinctive word of the company's name that is not a
+            # place; the relation says whose site it is.
+            for host, p in hs:
+                rec = recs.get(host)
+                if rec is None or not contact.alive(rec) or not brand_label(host, rows.at[i, "name"], places):
+                    continue
+                v = impressum.verdict(rec, rows.at[i, "name"], rows.at[i, "address_postcode"])
+                if p >= (LABEL_P_BLOCKED if v in ("blocked", "robots") else LABEL_P):
+                    best = (host, v, rec, p)
+                    rel = "own" if v in ("name+plz", "name", "plz", "no_impressum") else (
+                        "group" if v in ("mismatch", "redirect_offdomain") else None)
+                    break
         if best is None:
             continue
         host, v, rec, p = best
+        tiers[rel or "unknown"] = tiers.get(rel or "unknown", 0) + 1
         n_fill += 1
         impressum.keep_replaced(gdf, i)
         gdf.at[i, "website"] = f"https://{host}"
         gdf.at[i, "website_host"] = host
-        gdf.at[i, "website_kind"] = "own"
+        gdf.at[i, "website_kind"] = "group" if rel == "group" else "own"
         gdf.at[i, "website_source"] = "search"
         gdf.at[i, "website_score"] = round(float(p), 3)
         impressum.write_row(gdf, i, rec, v, today)
-    print(f"[search] candidate verdicts {verdicts}; verified sites written: {n_fill} of {len(rows)} rows")
+        if "website_relation" in gdf.columns:
+            gdf.at[i, "website_relation"] = rel if rel else pd.NA
+    print(f"[search] candidate verdicts {verdicts}; sites written: {n_fill} of {len(rows)} rows, by relation {tiers}")
     for p in [*export.write_merged(gdf, data_root, scope), export.write_summary(gdf, data_root, scope, None, {})]:
         print(f"[out] {p}")
     return gdf

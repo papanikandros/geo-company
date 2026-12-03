@@ -508,6 +508,25 @@ WEBSITE_DIRECTORY_MIN_ROWS = 100
 WEBSITE_DIRECTORY_NAME_RATIO = 0.9      # distinct names / rows
 WEBSITE_DIRECTORY_MAX_BRAND_SHARE = 0.3  # share of name keys containing the brand label
 WEBSITE_TRACKING_PARAMS = ("utm_", "fbclid", "gclid", "mc_cid", "mc_eid", "ref")
+# Stage 3e (web/contact.py): e-mail domains that are mail or access providers — the domain
+# of such an address says nothing about the company's website. The route learns further
+# ones from the table itself (contact.learned_providers); this list covers the providers
+# too rare in a small scope to be learned there.
+WEBSITE_MAIL_PROVIDER_HOSTS = {
+    "t-online.de", "t-online.com", "telekom.de", "magenta.de", "gmx.de", "gmx.net", "gmx.com", "gmx.info", "gmx.eu",
+    "gmx.at", "gmx.ch", "web.de", "email.de", "mail.de", "mail.com", "online.de", "onlinehome.de", "1und1.de",
+    "gmail.com", "gmail.de", "googlemail.com", "yahoo.de", "yahoo.com", "yahoo.fr", "ymail.com", "hotmail.com",
+    "hotmail.de", "hotmail.it", "outlook.de", "outlook.com", "live.de", "live.com", "msn.com", "icloud.com", "me.com",
+    "mac.com", "aol.com", "aol.de", "freenet.de", "arcor.de", "vodafone.de", "kabelmail.de", "kabelbw.de",
+    "unitybox.de", "unity-mail.de", "o2online.de", "alice.de", "alice-dsl.net", "alice-dsl.de", "posteo.de",
+    "mailbox.org", "protonmail.com", "proton.me", "riseup.net", "ok.de", "mail.ru", "libero.it", "ewetel.net",
+    "ewe.net", "osnanet.de", "versanet.de", "netcologne.de", "htp-tel.de", "nexgo.de", "m-net.de", "mnet-online.de",
+    "mnet-mail.de", "wtnet.de", "foni.net", "nord-com.net", "teleos-web.de", "bitel.net", "snafu.de", "helimail.de",
+    "vr-web.de", "datevnet.de", "telemed.de", "dgn.de", "onlinemed.de", "pharma-online.de", "euronet-server.com",
+    "kabel-deutschland.de", "t-email.de", "tele2.de", "swschwedt.de", "gmx.li", "web.com", "email.com", "inbox.com",
+    "yandex.com", "yandex.ru", "zoho.com", "tutanota.com", "tutanota.de", "tuta.io", "posteo.net", "posteo.eu",
+    "facebook.com", "example.com", "example.de",
+}
 
 # --- Serve API limits (2026-11-11: large selections ran the 7.7 GB server out of memory) ------
 # DuckDB's default is 80 % of the machine's memory — more than the server has free next to
@@ -526,7 +545,7 @@ SERVE_API_MAX_EXPORT_ROWS = int(os.environ.get("GEOEXTRACT_API_MAX_EXPORT_ROWS",
 
 # --- Serve build (queue item 7, serve-plan.md S1) -------------------------------------------
 SERVE_PUBLIC_DROP = {"email", "geometry"}          # never in a public download
-SERVE_EXTRA_PUBLIC = ["website_kind", "website_host", "website_listing", "website_source",
+SERVE_EXTRA_PUBLIC = ["website_kind", "website_host", "website_listing", "website_source", "website_relation",
                       "hr_name", "hr_matched_name", "register_score", "hr_candidates",
                       "wd_id", "wd_operator_id", "wd_brand_id", "wd_website", "wd_industry", "wd_lei",
                       "wd_legal_form", "wd_parent", "wd_inception", "wd_dissolved",

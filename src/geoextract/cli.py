@@ -91,7 +91,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_web_imp.add_argument("--refetch", action="store_true", help="ignore the host cache")
     p_web_imp.add_argument("--reextract", action="store_true", help="re-run the extractor on the cached imprint texts (no network)")
     _add_common(p_web_imp)
-    p_web_cc = web_sub.add_parser("ccindex", help="stage 3c: website candidates from the Common Crawl .de domain list")
+    p_web_ct = web_sub.add_parser("contact", help="stage 3e: websites from the company's own contact data "
+                                                  "(e-mail domain, phone, imprint name) + website_relation own | group")
+    p_web_ct.add_argument("--scope", default="bremen", help='state (name/code) or "DE"')
+    p_web_ct.add_argument("--all", action="store_true", help="all named rows without a verified site (default: industrial only)")
+    p_web_ct.add_argument("--limit", type=int, default=None)
+    p_web_ct.add_argument("--workers", type=int, default=8)
+    p_web_ct.add_argument("--dry-run", action="store_true", help="candidates only, no fetch, no write")
+    _add_common(p_web_ct)
+    p_web_sb = web_sub.add_parser("siblings", help="stage 3f: websites from rows with the same name or the same brand "
+                                                   "word (no network)")
+    p_web_sb.add_argument("--scope", default="bremen", help='state (name/code) or "DE"')
+    p_web_sb.add_argument("--source", default=None, help="only rows whose source names this dataset, e.g. abwaerme")
+    p_web_sb.add_argument("--dry-run", action="store_true", help="plan only, no write")
+    _add_common(p_web_sb)
+    p_web_cc =web_sub.add_parser("ccindex", help="stage 3c: website candidates from the Common Crawl .de domain list")
     p_web_cc.add_argument("cc_cmd", choices=["build", "match"], help="build the sorted .de index / match companies against it")
     p_web_cc.add_argument("--scope", default="bremen", help='state (name/code) or "DE"')
     p_web_cc.add_argument("--all", action="store_true", help="all named rows without a verified site (default: industrial only)")
@@ -110,6 +124,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_web_se.add_argument("--dry-run", action="store_true", help="queries + ranking only, no imprint fetch, no write")
     p_web_se.add_argument("--register-backed", action="store_true", help="run: only companies joined to a register company")
     p_web_se.add_argument("--cached-only", action="store_true", help="train: no network, only companies with cached answers")
+    p_web_se.add_argument("--source", default=None, help="run: only rows of this dataset (e.g. mastr); other rows keep their result")
+    p_web_se.add_argument("--ids-file", default=None, help="run: only the company ids listed in this file (one per line)")
     _add_common(p_web_se)
 
     p_serve = sub.add_parser("serve", help="serve the merged table (item 7): build / api / push")
@@ -204,6 +220,20 @@ def main(argv: list[str] | None = None) -> int:
                           industrial_only=not args.all, limit=args.limit, workers=args.workers, refetch=args.refetch,
                           reextract=args.reextract)
         return 0
+    if args.command == "web" and args.web_cmd == "contact":
+        from . import config as _config
+        from . import paths as _paths
+        from .web import contact as web_contact
+        web_contact.run(_paths.data_root(args.data_dir), _config.scope_name(args.scope),
+                        industrial_only=not args.all, limit=args.limit, workers=args.workers, dry_run=args.dry_run)
+        return 0
+    if args.command == "web" and args.web_cmd == "siblings":
+        from . import config as _config
+        from . import paths as _paths
+        from .web import siblings as web_siblings
+        web_siblings.run(_paths.data_root(args.data_dir), _config.scope_name(args.scope), source=args.source,
+                         dry_run=args.dry_run)
+        return 0
     if args.command == "web" and args.web_cmd == "ccindex":
         from . import config as _config
         from . import paths as _paths
@@ -223,9 +253,13 @@ def main(argv: list[str] | None = None) -> int:
         if args.se_cmd == "train":
             web_search.train(root, scope, industrial_only=False, limit=args.limit, cached_only=args.cached_only)
         else:
+            ids = None
+            if args.ids_file:
+                with open(args.ids_file, encoding="utf-8") as fh:
+                    ids = {line.strip() for line in fh if line.strip()}
             web_search.run(root, scope, industrial_only=not args.all, limit=args.limit, topk=args.topk,
                            threshold=args.threshold, workers=args.workers, dry_run=args.dry_run,
-                           register_backed=args.register_backed)
+                           register_backed=args.register_backed, source=args.source, ids=ids)
         return 0
     if args.command == "web" and args.web_cmd == "hygiene":
         from .pipeline import run_web_hygiene

@@ -62,6 +62,8 @@ COMPANY_COLUMNS: dict[str, tuple[str, bool, str]] = {
     "legal_name": ("string", True, "legal name as written in the site's Impressum (stage 1), else the register's"),
     "website_replaced": ("string", True, "the UNVERIFIED website a discovery route replaced (audit trail)"),
     "website_replaced_source": ("string", True, "where that replaced website had come from"),
+    "website_relation": ("string", True, "own (the company's site) | group (site of its parent or manager, "
+                                         "taken from the company's own contact domain) — stage 3e, 2026-12-03"),
 }
 
 CONTRACT_ORDER = list(COMPANY_COLUMNS)

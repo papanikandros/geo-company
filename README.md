@@ -87,7 +87,10 @@ latitude, longitude, grounds_area_m2, grounds_area_source, legal_form, hr_regist
 hr_court, source, source_count, confidence_score, merged_at, nace_codes, nace_primary,
 nace_section, nace_confidence, nace_method, nace_reasoning, wz_code, is_industrial`, then
 the website-hygiene columns `website_kind, website_host, website_listing, website_source`
-and `member_ids`. `email` is never published. Coordinates are WGS84 (EPSG:4326); areas are
+and `member_ids`. `website_relation` says whose site `website` is: `own`, or `group` — the
+site of the parent or manager whose domain the company itself gives as contact (a wind
+park company writing from its developer's address); `website_verified` holds the verdict
+of the site's imprint (`name+plz`, `name` = it names the company). `email` is never published. Coordinates are WGS84 (EPSG:4326); areas are
 computed in EPSG:25832. `business_type` is an OSM-style category (office | shop | craft |
 industrial | amenity | man_made | power); `is_industrial` is the intrinsic industrial
 signal (register-backed or industrial tags), not a NACE verdict.
