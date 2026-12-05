@@ -202,6 +202,30 @@ business emails only (GDPR).
     code of its own: only the 1 030 sites / 904 names merged with a MaStR entry carry
     `mastr_wz_code` (verified + WZ: 723 sites / 645 names). Hand sample of 40 newly
     verified rows: ≈ 38 right.
+  - **Search round 2026-12-05.** Guard in `search.run`: a search result equal to the
+    existing host changes nothing, and a living but unconfirmed site (`blocked`, `robots`,
+    `no_impressum`, `plz`) is only replaced by a strictly imprint-verified one.
+    (1) PfA re-search with Serper for the names with a dead / unconfirmed / no site:
+    501 queries, 64 sites written (50 own, 14 group); ≈ 1 797 of the 2 500 free queries
+    used. (2) The server's SearXNG answers again after switching on google (plus the
+    engines that are off by default) in `/opt/geo-searxng/settings.yml` (backup
+    `settings.yml.bak-2026-12-05`; the repository's `searxng/settings.yml` still has the
+    old engine list — the folder belongs to the container user and needs `sudo chown`): use
+    `GEOEXTRACT_SEARX_ENGINES=google,yandex,seznam`, tunnel on port 8889. Trial on 300
+    MaStR companies: 17 % of the queries failed, 42 sites, ≈ 37 right. Full run on the
+    11 720 MaStR names without any website that are not energy project companies (name
+    pattern: energy word + legal form): 5.6 h, 10 956 new queries of which **5 017 failed
+    (46 %)** — failed queries are not cached, a second run retries exactly those;
+    1 247 sites written: 846 verified own, 180 own unconfirmed, 170 group, 51 unknown.
+    Hand sample of 60: ≈ 48 right; verified ones ≈ 87 % (misses: short or generic names
+    such as "Refa GmbH" → refa.de, "Biogasanlage Aerzen" → aerzen.com, foreign `.at` /
+    `.cz` namesakes), `group` by imprint mismatch is weak (4 of 11 wrong).
+    **Numbers 2026-12-05:** MaStR 58 477 names → **verified 22 031 (37.7 %)**, group
+    10 204, not confirmed 1 980, dead / other 1 848, no website 22 412; rows verified
+    33 017; with WZ code: verified 27 081 rows / 17 809 names. PfA 3 766 names →
+    **verified 2 416 (64.2 %)**, group 542, not confirmed 231, dead / other 193, no
+    website 377; verified + WZ 730 sites / 652 names. Not yet pushed to badserver1.
+    Backup before the round: `companies_merged_DE_*.pre_research.parquet`.
   - Run commands with variables through a script file (`export …` lines), never as a
     `VAR=… cmd` prefix. Backups: `companies_merged_DE_*.pre_contact.parquet`,
     `*.pre_serper.parquet`, `web/impressum_cache.pre_contact.parquet`.

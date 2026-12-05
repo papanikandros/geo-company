@@ -676,6 +676,7 @@ def run(data_root: Path, scope: str, industrial_only: bool = True, limit: int | 
                     and (best is None or rank[v] < rank[best[1]]):
                 best = (host, v, rec, p)
         rel = "own"
+        strict = best is not None
         if best is None:
             # second tier (2026-12-03): the imprint of a corporate site names the parent
             # ("Aptiv Services Deutschland GmbH" → aptiv.com, imprint "Aptiv PLC"), so the
@@ -695,6 +696,14 @@ def run(data_root: Path, scope: str, industrial_only: bool = True, limit: int | 
         if best is None:
             continue
         host, v, rec, p = best
+        # a row that already carries a site (re-search of dead / unconfirmed ones): the same
+        # host again changes nothing, and a living site that merely could not be confirmed
+        # is only given up for a site whose imprint names the company
+        old_host, old_v = gdf.at[i, "website_host"], gdf.at[i, "website_verified"]
+        if isinstance(old_host, str) and (host == old_host or (
+                not strict and isinstance(old_v, str) and old_v in ("blocked", "robots", "no_impressum", "plz"))):
+            tiers["kept existing"] = tiers.get("kept existing", 0) + 1
+            continue
         tiers[rel or "unknown"] = tiers.get(rel or "unknown", 0) + 1
         n_fill += 1
         impressum.keep_replaced(gdf, i)
