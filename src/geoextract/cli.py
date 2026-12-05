@@ -98,7 +98,20 @@ def build_parser() -> argparse.ArgumentParser:
     p_web_ct.add_argument("--limit", type=int, default=None)
     p_web_ct.add_argument("--workers", type=int, default=8)
     p_web_ct.add_argument("--dry-run", action="store_true", help="candidates only, no fetch, no write")
+    p_web_ct.add_argument("--shared", action="store_true", help="instead: imprint check for the unchecked rows on shared "
+                                                               "hosts (website_kind chain)")
+    p_web_ct.add_argument("--source", default=None, help="with --shared: only rows whose source names this dataset, e.g. mastr")
     _add_common(p_web_ct)
+    p_web_rc = web_sub.add_parser("recheck", help="stage 1b: second imprint pass for unconfirmed websites (tolerant name "
+                                                  "comparison, better imprint finder, browser retry for refused fetches)")
+    p_web_rc.add_argument("--scope", default="bremen", help='state (name/code) or "DE"')
+    p_web_rc.add_argument("--source", default=None, help="only rows whose source names this dataset, e.g. mastr")
+    p_web_rc.add_argument("--workers", type=int, default=16)
+    p_web_rc.add_argument("--browser-workers", type=int, default=6)
+    p_web_rc.add_argument("--no-browser", action="store_true", help="skip the Chromium retry")
+    p_web_rc.add_argument("--no-fetch", action="store_true", help="only re-compare the imprints already cached")
+    p_web_rc.add_argument("--dry-run", action="store_true", help="counts only, no fetch, no write")
+    _add_common(p_web_rc)
     p_web_sb = web_sub.add_parser("siblings", help="stage 3f: websites from rows with the same name or the same brand "
                                                    "word (no network)")
     p_web_sb.add_argument("--scope", default="bremen", help='state (name/code) or "DE"')
@@ -147,6 +160,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_serve_api.add_argument("--port", type=int, default=8791)
     p_serve_api.add_argument("--host", default="127.0.0.1")
     _add_common(p_serve_api)
+    p_serve_pull = serve_sub.add_parser(
+        "pull", help="copy the served version from a running server (password in GEO_PW), checksummed + resumable")
+    p_serve_pull.add_argument("--url", required=True, help="server address, e.g. https://companies.example.org")
+    p_serve_pull.add_argument("--scope", default="DE", help='state (name/code) or "DE"')
+    _add_common(p_serve_pull)
 
     p_run = sub.add_parser("run", help="chain extract → classify → export")
     p_run.add_argument("--scope", default="bremen", help='state (name/code) or "DE"')
@@ -224,8 +242,20 @@ def main(argv: list[str] | None = None) -> int:
         from . import config as _config
         from . import paths as _paths
         from .web import contact as web_contact
+        if args.shared:
+            web_contact.check_shared(_paths.data_root(args.data_dir), _config.scope_name(args.scope), source=args.source,
+                                     workers=args.workers, dry_run=args.dry_run)
+            return 0
         web_contact.run(_paths.data_root(args.data_dir), _config.scope_name(args.scope),
                         industrial_only=not args.all, limit=args.limit, workers=args.workers, dry_run=args.dry_run)
+        return 0
+    if args.command == "web" and args.web_cmd == "recheck":
+        from . import config as _config
+        from . import paths as _paths
+        from .web import recheck as web_recheck
+        web_recheck.run(_paths.data_root(args.data_dir), _config.scope_name(args.scope), source=args.source,
+                        workers=args.workers, browser=not args.no_browser, browser_workers=args.browser_workers,
+                        fetch=not args.no_fetch, dry_run=args.dry_run)
         return 0
     if args.command == "web" and args.web_cmd == "siblings":
         from . import config as _config
@@ -286,6 +316,17 @@ def main(argv: list[str] | None = None) -> int:
         from .serve import api as serve_api
         scope = _config.scope_name(args.scope)
         return serve_api.main(_paths.data_root(args.data_dir), scope, args.version, args.port, args.host)
+    if args.command == "serve" and args.serve_cmd == "pull":
+        from . import config as _config
+        from . import paths as _paths
+        from .serve import pull as serve_pull
+        try:
+            out = serve_pull.pull(_paths.data_root(args.data_dir), _config.scope_name(args.scope), args.url)
+        except serve_pull.PullError as exc:
+            print(f"[pull] FAILED: {exc}", file=sys.stderr)
+            return 1
+        print(f"[out] {out}")
+        return 0
     if args.command == "classify":
         print("geoextract classify is Part C — not implemented yet (see GEOEXTRACT_SPEC.md).",
               file=sys.stderr)

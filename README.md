@@ -193,6 +193,29 @@ and `GET /v1/companies/{id}`. `PUSH_SOURCES=0` skips them: the build still succe
 map still works, but that detail is missing. A multi-state scope needs its extra OSM states
 named: `PUSH_OSM_STATES="bremen hamburg"`.
 
+### Copy the served data to another machine
+
+A machine with a fresh clone can serve exactly what a running server serves, without
+re-running any pipeline stage and without any pipeline input. `geoextract serve pull`
+downloads the server's current version (every file listed in its manifest, each checked
+against its SHA-256 checksum) into `data/serve/<scope>/<version>/` and sets `current`:
+
+```bash
+git clone <repo> && cd geo-company && uv sync --extra serve
+export GEO_PW='<the server password>'                  # GEOEXTRACT_WEB_PASSWORD of that server
+uv run geoextract serve pull --url https://<host> --scope DE     # ≈ 9.7 GB for Germany
+uv run --extra serve geoextract serve api --scope DE --port 8791 # → http://127.0.0.1:8791/
+# or with docker:  docker compose build && SCOPE=DE docker compose up -d
+```
+
+Only someone who knows the server's password can do this. The command is resumable (run
+it again after an interruption), sends the password only as a bearer token to that server,
+never prints or stores it, and stops at the first refusal (wrong attempts lock the
+address). Run again later, it transfers only the files that changed. The copy is the
+public subset the server offers: it can be served and queried, but it does not contain the
+working table (with `email`), the caches or the registers, so the pipeline cannot be
+continued from it.
+
 ## Licences and attribution
 
 The merged table is a **derivative database of OpenStreetMap** (ODbL): attribution is

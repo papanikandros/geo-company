@@ -359,4 +359,63 @@ def run(data_root: Path, scope: str, industrial_only: bool = True, limit: int | 
     return gdf
 
 
-__all__ = ["ROUTES", "email_domain", "label_names_company", "learned_providers", "phone_key", "relation", "run"]
+def check_shared(data_root: Path, scope: str, source: str | None = None, workers: int = 8,
+                 dry_run: bool = False) -> pd.DataFrame:
+    """Imprint check for the rows on a SHARED host (``website_kind = chain``), which the
+    imprint stage skips: one host for many rows is either the company's own site used at
+    every location ("EWE VERTRIEB GmbH" → ewe.de) or its manager's ("Windpark Bornhausen" →
+    windmanager.de). Per row: the imprint names the company (strict rule) → verified,
+    ``own``; a living site whose imprint names someone else → ``group``; else the verdict
+    alone. The imprint's register fields are written only for verified rows — a manager's
+    register number must never land on the managed company."""
+    import geopandas as gpd
+
+    from .. import export
+    t0 = time.time()
+    gdf = gpd.read_parquet(paths.merged_parquet(data_root, scope, "4326"))
+    impressum.ensure_columns(gdf)
+    if "website_relation" not in gdf.columns:
+        gdf["website_relation"] = pd.array([None] * len(gdf), dtype="string")
+    need = (gdf["website_kind"] == "chain") & gdf["website_host"].notna() & gdf["name"].notna() & gdf["website_verified"].isna()
+    if source:
+        need &= gdf["source"].astype("string").str.contains(source, regex=False).fillna(False)
+    rows = gdf.index[need]
+    hosts = sorted(set(gdf.loc[rows, "website_host"].astype(str)))
+    cache_p = impressum.cache_parquet(data_root)
+    known = set(pd.read_parquet(cache_p, columns=["host"])["host"]) if cache_p.exists() else set()
+    print(f"[contact:shared] {scope}: {len(rows)} unchecked rows on shared hosts"
+          f"{' in source ' + source if source else ''}, {len(hosts)} hosts, {sum(1 for h in hosts if h not in known)} to fetch")
+    if dry_run:
+        return gdf
+    recs = impressum.fetch_hosts(data_root, hosts, workers=workers, tag="contact:shared")
+    today = time.strftime("%Y-%m-%d")
+    stats: dict[str, int] = {}
+    for i in rows:
+        host = gdf.at[i, "website_host"]
+        rec = recs.get(host) or recs.get(_bare(host))
+        if rec is None:
+            continue
+        name = gdf.at[i, "name"]
+        v = impressum.verdict(rec, name, gdf.at[i, "address_postcode"])
+        label = _registered(_bare(host) or "").split(".")[0]
+        if v == "name+plz" or (v == "name" and ccindex.accept(rec, v, name, label)):
+            impressum.write_row(gdf, i, rec, v, today)
+            what = "verified own"
+        else:
+            if v == "name":               # shares words with the imprint's owner, but is not it
+                v = "mismatch"
+            gdf.at[i, "website_verified"] = v
+            gdf.at[i, "website_verified_at"] = today
+            if v == "mismatch" and alive(rec) and not isinstance(gdf.at[i, "website_relation"], str):
+                gdf.at[i, "website_relation"] = "group"
+                what = "group"
+            else:
+                what = v
+        stats[what] = stats.get(what, 0) + 1
+    print(f"[contact:shared] {dict(sorted(stats.items(), key=lambda kv: -kv[1]))} ({time.time() - t0:.0f} s)")
+    for p in [*export.write_merged(gdf, data_root, scope), export.write_summary(gdf, data_root, scope, None, {})]:
+        print(f"[out] {p}")
+    return gdf
+
+
+__all__ = ["ROUTES", "check_shared", "email_domain", "label_names_company", "learned_providers", "phone_key", "relation", "run"]

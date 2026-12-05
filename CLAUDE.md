@@ -67,6 +67,40 @@ uv run pytest tests/test_x.py::test_name -v    # run a single test
 Env vars (never commit values; see spec §9): `GEOEXTRACT_DATA_DIR`, `LLM_BASE_URL` /
 `LLM_MODEL` / `LLM_API_KEY` (OpenAI-compatible; Blablador first), `NOMINATIM_URL`.
 
+## Recreate the served data on another machine (no pipeline re-run)
+
+The served version on badserver1 is self-contained: `data/serve/DE/<version>/` (≈ 9.7 GB:
+public flat + full tables, per-state extracts, map tiles, search index, manifest with a
+SHA-256 checksum per file) is everything the map and the API (application programming
+interface) need. `geoextract serve pull` (`serve/pull.py`, 2026-12-05) copies it over
+HTTPS from the running server; nothing of extract / web / register / serve build is run.
+
+```bash
+git clone <repo> && cd geo-company
+uv sync --extra serve
+export GEO_PW='…'            # the server's GEOEXTRACT_WEB_PASSWORD — the user types it, never Claude
+uv run geoextract serve pull --url https://companies.bestdomaininthesolarsystem.com --scope DE
+uv run --extra serve geoextract serve api --scope DE --port 8791      # http://127.0.0.1:8791/
+# or: docker compose build && SCOPE=DE docker compose up -d
+```
+
+- Access: only with the server password, sent as a bearer token; without it the server
+  answers 401. The command stops at the first refusal — five wrong attempts lock the
+  address for 15 minutes. The password is never printed, logged or written to disk; do not
+  put it on the command line (shell history) — `export` it or use a script file.
+- Resumable and verified: run the same command again after an interruption; a file counts
+  only when its size and checksum match the manifest, and the version becomes `current`
+  only when all files are there. A later run moves only the files that changed (unchanged
+  ones are hard-linked from the local version; the previous one is kept as `<version>.old`).
+- To serve the copy behind a password on the new machine, set `GEOEXTRACT_WEB_PASSWORD`
+  and `GEOEXTRACT_WEB_SECRET` in its `.env` (see README "Login gate"); unset = open.
+- Limits: the copy is the PUBLIC subset (no `email`, no internal working columns). The
+  working table `data/geoextract/companies_merged_DE_*.parquet`, the imprint / search
+  caches and the registers exist only on the build machine — the pipeline cannot be
+  continued from a pulled copy. Backing those up is a separate, still undefined step.
+- The other direction (build machine → server) stays `scripts/serve_push.sh` with
+  `PUSH_BUILT=1`, then `docker compose restart api` on the server.
+
 ## Non-negotiable working rules (from the spec)
 
 - The **data contract (spec §3) is the interface** — additive changes only, never rename
@@ -137,6 +171,37 @@ business emails only (GDPR).
     and website 34 108 → **45 453 of 72 234** (own confirmed 31 689, group 9 021);
     operators with WZ + website 21 171 → 28 422 of 46 752. Whole table 2 518 040 →
     2 559 849 websites; industrial rows 129 063 → 145 211. PfA: see item 6d.
+  - **"Website" means imprint-VERIFIED (user, 2026-12-03):** `website_verified` in
+    (`name+plz`, `name`). By that measure, after `geoextract web contact --shared --source
+    mastr` (imprint check for the rows on shared hosts, `website_kind = chain`, which the
+    imprint stage skips: 9 783 rows / 895 hosts → 2 125 verified, 1 689 group) and a second
+    Serper query for PfA (419 queries, 56 sites): MaStR rows with WZ code 72 234 →
+    **verified 23 565 (32.6 %)**, was 18 964 in the morning; group site 9 764; fetched but
+    not confirmed 5 893; dead / other company 6 233; no website 26 778. Operators with WZ
+    code 46 752 → verified 15 728 (33.6 %). PfA companies 3 745 → verified 2 145 (57.3 %),
+    group 290, none 376. Always headline the verified number; list the rest separately.
+  - **Stage 1b `geoextract web recheck` (`web/recheck.py`, second imprint pass,
+    2026-12-03/04):** for rows whose site was fetched but not confirmed (`no_impressum`,
+    `blocked`, `plz`, `mismatch`). (1) plain re-fetch with a 2 MB page limit and the usual
+    imprint paths; (2) headless Chromium (`/usr/bin/chromium --dump-dom`) for sites that
+    refused the plain fetch or build their page with JavaScript, robots.txt still
+    respected; (3) tolerant name rule `soft_name`: the whole name must stand in the imprint
+    text, spacing ignored, small typos allowed for long names, numbered project companies
+    must match with their number. A readable imprint that names another entity →
+    `website_relation = group`. Trap: right after a parallel plain-fetch burst Chromium
+    gets `ERR_ADDRESS_UNREACHABLE` for minutes — `render()` retries with waits, 60 s pause
+    between the stages, 8 plain workers (the browser stage found 40 imprints before the
+    fix, 666 after, on ≈ 2 100 hosts; 2.3 h for MaStR, 13 min for PfA). Then `web contact
+    --shared --source abwaerme` (292 rows → 94 verified).
+    **Numbers 2026-12-04 (verified = imprint names the company):** MaStR 89 234 rows /
+    58 477 distinct names → verified 32 129 rows / 21 143 names; with WZ code 72 234 rows
+    / 46 816 names → **verified 26 435 rows (36.6 %) / 17 162 names**; rows with WZ: group
+    site 13 372, not confirmed 2 479, dead / other company 3 169, no website 26 778.
+    PfA 5 928 sites / 3 766 names → **verified 3 282 sites / 2 383 names (63.3 %)**, group
+    528 names, not confirmed 226, dead / other 245, no website 377. PfA has no industry
+    code of its own: only the 1 030 sites / 904 names merged with a MaStR entry carry
+    `mastr_wz_code` (verified + WZ: 723 sites / 645 names). Hand sample of 40 newly
+    verified rows: ≈ 38 right.
   - Run commands with variables through a script file (`export …` lines), never as a
     `VAR=… cmd` prefix. Backups: `companies_merged_DE_*.pre_contact.parquet`,
     `*.pre_serper.parquet`, `web/impressum_cache.pre_contact.parquet`.
@@ -353,12 +418,15 @@ needs its own go with the volume stated first (golden rule 3).
    - [x] 4. Serper search — DONE 2026-12-03: 757 queries (one per name), 309 sites written
          (209 own, 77 group, 23 unconfirmed because the site refused our fetch); names
          2 890 → 3 199.
-   - [ ] 5. Leftover 432 names: a second Serper query each (name + "impressum", ≈ 430
-         queries of the ≈ 1 620 free ones left), then hand-check the rest: record the site,
-         or "no website exists" as an explicit result — 100 % means every PfA company has
-         an own site, a group site or that verdict.
-   - [ ] 6. Also re-check the ≈ 760 present PfA websites that are unconfirmed, dead or name
-         another company.
+   - [ ] 5. Leftover names: second Serper query DONE 2026-12-03 (419 queries, 56 sites;
+         1 296 of the 2 500 free queries used). Still open: hand-check the 377 names
+         without any website: record the site, or "no website exists" as an explicit
+         result — 100 % means every PfA company has an own site, a group site or that
+         verdict.
+   - [ ] 6. Re-check of the unconfirmed PfA websites: second imprint pass DONE 2026-12-04
+         (`web recheck --source abwaerme`: 169 rows newly verified, 583 → group). Still
+         open: 226 names with a site the imprint could not confirm and 245 with a dead
+         site or one that names another company — these need a new search or a hand check.
 7. **Serve the merged table: public map + API (user decisions 2026-09-07) — replaces the
    "share the data state" item.** Plan: `serve-plan.md` (authoritative). Decisions: public
    access; deploy on BOTH a small VPS (Hetzner-class, also the future unmetered worker) and
