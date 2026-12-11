@@ -419,6 +419,40 @@ def brand_label(host: object, name: object, places: set[str]) -> bool:
     return any(label.startswith(t) for t in toks)
 
 
+# country domains of the neighbours: a namesake abroad ("Wilhelm Rühl Metallbau" → ruehl-metallbau.at,
+# "SOPREMA GmbH" → sopremagroup.cz) is only accepted when its imprint carries the German postcode
+FOREIGN_TLDS = {"at", "ch", "cz", "nl", "be", "lu", "fr", "dk", "pl", "it", "es", "se", "no", "fi", "uk", "ie", "pt",
+                "hu", "sk", "si", "hr", "ro", "bg", "gr", "tr", "li", "us", "ca", "ru", "cn", "jp", "in", "au"}
+_LABEL_SUFFIXES = {"gmbh", "ag", "kg", "ug", "group", "gruppe", "holding", "online", "web", "de", "germany", "deutschland",
+                   "info", "gbr", "ohg", "eg", "ev", "shop", "24", "gmbhcokg", "international"}
+
+
+def foreign(host: object) -> bool:
+    return isinstance(host, str) and host.rsplit(".", 1)[-1] in FOREIGN_TLDS
+
+
+def group_label(host: object, name: object, places: set[str]) -> bool:
+    """Stricter than ``brand_label``, for a site whose imprint names ANOTHER entity: the host
+    label must consist of the company's name words (starting with one of the first two,
+    distinctive, no project-company filler) plus at most a suffix such as ``-gruppe`` —
+    ``oellrich-gruppe.de`` for "Oellrich & Ditko GbR", but not ``forstbetrieb-lober.de``
+    for "Forstbetrieb Alois Probst" or ``naturstrom.de`` for "Naturstrom Reichart"
+    (hand check 2026-12-05: 4 of 11 such group sites were wrong)."""
+    from . import contact
+    if not brand_label(host, name, places):
+        return False
+    label = _registered(host[4:] if host.startswith("www.") else host).split(".")[0].replace("-", "")
+    toks = name_tokens(name)
+    lead = [t for t in toks[:2] if len(t) >= 5 and t not in impressum._HOST_GENERIC and t not in places
+            and t not in contact.LABEL_GENERIC and label.startswith(t)]
+    if not lead:
+        return False
+    rest = label[len(lead[0]):]
+    for t in sorted(set(toks) | _LABEL_SUFFIXES, key=len, reverse=True):
+        rest = rest.replace(t, "")
+    return rest == ""
+
+
 def _legal(r) -> object:
     for c in ("legal_name", "hr_name"):
         v = r.get(c)
@@ -486,6 +520,8 @@ def _collect(data_root: Path, rows: pd.DataFrame, tag: str, batch: int = 100) ->
             qmap = {i: queries(rows.at[i, "name"], _legal(rows.loc[i]), rows.at[i, "address_city"],
                                rows.at[i, "district"], rows.at[i, "address_street"]) for i in chunk}
             todo = sorted({q for qs in qmap.values() for q in qs if cache.get(q) is None})
+            if os.environ.get("GEOEXTRACT_SEARCH_CACHED_ONLY") == "1":
+                todo = []                        # apply what another run has cached; ask nothing, save nothing
             try:
                 fails = run_batch(session, cache, todo, qps, engines)
             except SearchStop as stop:     # budget or key: keep what is answered, go on with the cache
@@ -673,6 +709,7 @@ def run(data_root: Path, scope: str, industrial_only: bool = True, limit: int | 
             v = impressum.verdict(rec, rows.at[i, "name"], rows.at[i, "address_postcode"])
             verdicts[v] = verdicts.get(v, 0) + 1
             if v in rank and ccindex.accept(rec, v, rows.at[i, "name"], host.split(".")[0]) \
+                    and not (foreign(host) and v != "name+plz") \
                     and (best is None or rank[v] < rank[best[1]]):
                 best = (host, v, rec, p)
         rel = "own"
@@ -685,9 +722,12 @@ def run(data_root: Path, scope: str, industrial_only: bool = True, limit: int | 
             # place; the relation says whose site it is.
             for host, p in hs:
                 rec = recs.get(host)
-                if rec is None or not contact.alive(rec) or not brand_label(host, rows.at[i, "name"], places):
+                if rec is None or not contact.alive(rec) or foreign(host) \
+                        or not brand_label(host, rows.at[i, "name"], places):
                     continue
                 v = impressum.verdict(rec, rows.at[i, "name"], rows.at[i, "address_postcode"])
+                if v in ("mismatch", "redirect_offdomain", "name") and not group_label(host, rows.at[i, "name"], places):
+                    continue
                 if p >= (LABEL_P_BLOCKED if v in ("blocked", "robots") else LABEL_P):
                     best = (host, v, rec, p)
                     rel = "own" if v in ("name+plz", "name", "plz", "no_impressum") else (

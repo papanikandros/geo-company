@@ -226,6 +226,43 @@ business emails only (GDPR).
     **verified 2 416 (64.2 %)**, group 542, not confirmed 231, dead / other 193, no
     website 377; verified + WZ 730 sites / 652 names. Not yet pushed to badserver1.
     Backup before the round: `companies_merged_DE_*.pre_research.parquet`.
+  - **Stage 3g `geoextract web hunt` (`web/hunt.py`, 2026-12-05/06):** targeted hunt for
+    the rows of `--sources` (default `mastr,abwaerme`; MaStR only with a WZ code unless
+    `--all-mastr`) that have no imprint-verified site. Nothing is reset, a rerun continues.
+    Routes: `revive` (hosts cached as `dead` fetched again, also with / without `www.`:
+    1 515 of 2 593 answered — the big parallel imprint run had marked living sites dead;
+    1 022 rows verified at once), `email` (the e-mail domain again; a manager's domain used
+    by ≥ 3 companies → group), `imprint_text` (cached imprints whose text holds the whole
+    name), `guess` (wider domain guessing: both umlaut spellings, six endings, register
+    name, first word + town; 259 000 DNS lookups → 9 548 new hosts). Hand checks (16 per
+    route) forced three tightenings: a name-only match on a host WE found needs
+    `strength()` (imprint legal name = company with a compatible legal form, or the town
+    in the imprint, or the name with its legal form and no other entity); name + postcode
+    on a foreign site is only a mention, not the company's site (`_pick_text`); a living
+    present site is kept unless the new one is the company by legal name + postcode.
+    After that: revived ≈ 16/16 right, e-mail ≈ 15/16, guess ≈ 14/16.
+    Also: `web siblings --source mastr,abwaerme` (comma list; new `GROUP_BRAND_SHARE` 0.5
+    keeps surnames like "Fischer …" → fischer.de out): 1 300 same-name copies, 1 041 group
+    sites. `GEOEXTRACT_SEARCH_CACHED_ONLY=1` lets `web search run` apply the cache without
+    asking anything (the long cache fill runs as `--dry-run` beside it; two writing stages
+    at once overwrite each other). Search acceptance: foreign endings (`.at`, `.ch` …) only
+    with name + postcode; `group` by imprint mismatch only when the host label is the
+    name's lead word (`search.group_label`). Google blocks badserver1 again since the
+    night of 2026-12-06 (CAPTCHA); Yandex + Seznam answer there and from this machine, at
+    ≈ 200 queries/h. `web recheck` for both datasets afterwards: 285 + 42 rows verified.
+    **Numbers 2026-12-06:** MaStR 58 477 names → **verified 23 109 (39.5 %)**, group
+    11 972, not confirmed 2 472, dead / other 1 328, no website 19 582; rows verified
+    36 188; with WZ code 46 816 names → **verified 18 855 (40.3 %)** / 30 025 of 72 234
+    rows (41.6 %), group 10 164, not confirmed 2 152, dead / other 1 003, none 14 634.
+    PfA 3 766 names → **verified 2 533 (67.3 %)**, group 565, not confirmed 201, dead /
+    other 121, no website 340; verified + WZ 782 sites / 684 names. Not yet pushed to
+    badserver1. Backup before the round: `companies_merged_DE_*.pre_iter.parquet`.
+    **Later the same day** (Google answered on the server again; cache fill of 19 106
+    names finished, ≈ a third of the queries failed; cached-only apply wrote 669 sites:
+    560 own, 79 group; then `web recheck`): MaStR with WZ code → **verified 19 096 names
+    (40.8 %)** / 30 267 rows, group 10 250, not confirmed 2 124, dead / other 950, none
+    14 388; MaStR all names verified 23 351. PfA → **verified 2 540 names (67.4 %)**,
+    group 565, not confirmed 202, dead / other 120, no website 333.
   - Run commands with variables through a script file (`export …` lines), never as a
     `VAR=… cmd` prefix. Backups: `companies_merged_DE_*.pre_contact.parquet`,
     `*.pre_serper.parquet`, `web/impressum_cache.pre_contact.parquet`.
@@ -652,10 +689,31 @@ bibliography.bib). Each todo is a proposal — nothing here is implemented witho
 
 ### New source / validation opportunities
 
-- [ ] **sEEnergies / Hotmaps industrial-sites adapter (B-phase candidate)**: georeferenced EU
-      energy-intensive site DB (Manz et al. 2021, 10.3390/su13031439; open data hub). Check license
-      terms + overlap with existing B1 IED clusters; likely more valuable as a validation layer than
-      as a fifth source.
+- [x] **sEEnergies industrial-sites check — DONE 2026-12-10** (Manz et al. 2021,
+      10.3390/su13031439; deliverable D5.1, Zenodo 4785411, **CC BY 4.0**). File:
+      `data/raw/seenergies/D5_1_Industry_Dataset_With_Demand_Data.csv` (0.6 MB, from
+      `opendata.arcgis.com/datasets/5e36c0af918040ed936b4e4c101f611d_0.csv`): 1 842 sites
+      in 27 countries, **343 in Germany** (293 names): paper 159, non-metallic minerals 77,
+      iron + steel 58, chemicals 25, refineries 20, non-ferrous 4. Columns: company name,
+      street, coordinates, NUTS ids, sector, electricity + fuel demand (TJ/a; DE sums
+      252 PJ + 1 380 PJ), excess heat at three temperature levels (310 DE sites) — NO
+      production, capacity or CO₂ columns in this file.
+      Overlap with the DE table (name ratio ≥ 85 on the normalized key): 342 of 343 have a
+      table row within 500 m, 340 an industrial row within 1 km; same name within 3 km:
+      270 in the whole table (IED 190, MaStR 150, PfA 118); 80 name matches exist in the
+      table but not in IED. The 72 without a name match are mostly renamed owners (SCA →
+      Essity, Lafarge → Holcim, HeidelbergCement → Heidelberg Materials, Outokumpu VDM).
+      **Verdict: no new companies; value = modelled energy demand + excess heat per site
+      for ≈ 340 heavy-industry sites, joined by location + sector as `see_*` debug columns,
+      and a validation set.** Not built (needs a go). Not checked: the older Hotmaps
+      industrial database (Zenodo 4687147, CC BY 4.0, zip), said to hold emissions and
+      production.
+- **Company size (employees, revenue, balance-sheet total):** analysed 2026-09-22 in
+      `company-size-plan.md` (user moved it INTO scope that day; the "out of scope" wording
+      at the top of this file is older). Nothing built. No lawful bulk route to the
+      Bundesanzeiger / Unternehmensregister accounts exists yet; first steps are Wikidata
+      figures, a freedom-of-information request on EU regulation 2023/138, and asking the
+      institute for an Orbis / Dafne / Creditreform licence.
 - [ ] **German Overture validation as a by-product**: Ballantyne & Berragan 2024 validated Overture
       places for the UK only (10.1177/23998083241263124; notes/ballantyne2024.md — <5% count deficit,
       6–8 m positional accuracy vs Geolytix). Our B3-vs-B1/B2 cluster-overlap stats are a publishable

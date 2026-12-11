@@ -30,6 +30,7 @@ from .hygiene import host_of
 ROUTES = ("same_name", "group_name")
 GROUP_MIN_ROWS = 5        # rows that must back a brand's domain …
 GROUP_MIN_SHARE = 0.6     # … and their share among the brand's label-matching rows
+GROUP_BRAND_SHARE = 0.5   # … and among ALL rows of the brand word that have a usable site
 _WRITE = ["website", "website_host", "website_kind", "website_source", "website_verified", "website_verified_at",
           "website_score", "website_relation"]
 
@@ -71,8 +72,12 @@ def run(data_root: Path, scope: str, source: str | None = None, dry_run: bool = 
             gdf.loc[prev, c] = pd.NA
         print(f"[siblings] reset {int(prev.sum())} rows of an earlier run")
     part = gdf["name"].notna() & gdf["website"].isna()
-    if source:
-        part &= gdf["source"].astype("string").str.contains(source, regex=False).fillna(False)
+    if source:                                   # one dataset or several, comma-separated
+        src = gdf["source"].astype("string")
+        in_part = pd.Series(False, index=gdf.index)
+        for s in [x.strip() for x in source.split(",") if x.strip()]:
+            in_part |= src.str.contains(s, regex=False).fillna(False)
+        part &= in_part
     usable = _usable(gdf)
     key = gdf["name"].astype("string").str.strip().str.lower()
     today = time.strftime("%Y-%m-%d")
@@ -101,16 +106,21 @@ def run(data_root: Path, scope: str, source: str | None = None, dry_run: bool = 
     first = gdf["name"].astype("string").str.lower().str.extract(r"^\W*([^\W\d_]+)", expand=False)
     pool = gdf[usable & first.isin(brands)]
     votes: dict[str, dict[str, int]] = {}
+    total: dict[str, int] = {}                   # all rows of the brand word that have a usable site
     for n, h in zip(pool["name"], pool["website_host"]):
         toks = name_tokens(n)
         r = _registered(contact._bare(h) or "")
+        if toks and toks[0] in brands:
+            total[toks[0]] = total.get(toks[0], 0) + 1
         # the label must BE the brand word: "thomas-philipps.de" is no group site of every "Thomas …"
         if toks and toks[0] in brands and r.split(".")[0] == toks[0]:
             votes.setdefault(toks[0], {})[r] = votes.setdefault(toks[0], {}).get(r, 0) + 1
     site: dict[str, str] = {}
     for b, v in votes.items():
         top, n = max(v.items(), key=lambda kv: kv[1])
-        if n >= GROUP_MIN_ROWS and n / sum(v.values()) >= GROUP_MIN_SHARE:
+        # a surname ("Fischer …" → fischer.de) or a trade word ("Agrargenossenschaft …") fails the
+        # second share: most rows that start with it have a site of their own (2026-12-06)
+        if n >= GROUP_MIN_ROWS and n / sum(v.values()) >= GROUP_MIN_SHARE and n / total.get(b, n) >= GROUP_BRAND_SHARE:
             site[b] = top
     for i, b in brand.items():
         if b in site:
