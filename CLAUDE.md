@@ -263,6 +263,31 @@ business emails only (GDPR).
     (40.8 %)** / 30 267 rows, group 10 250, not confirmed 2 124, dead / other 950, none
     14 388; MaStR all names verified 23 351. PfA → **verified 2 540 names (67.4 %)**,
     group 565, not confirmed 202, dead / other 120, no website 333.
+    That state (2026-12-06) was rebuilt and pushed to badserver1 on 2026-12-11.
+  - **Round 2026-12-11/12 (small gains; NOT on badserver1).** (1) Serper for 614 PfA
+    names (third query: name + street), 680 queries → 51 sites (28 own, 6 group, 17
+    unknown); the 2 500 free Serper queries are used up. (2) Profile of the unconfirmed
+    sites (5 352 rows / 2 793 hosts): 2 372 hosts have NO imprint text in the cache, so a
+    language-model re-read has nothing to read; sample of 40 `no_impressum` sites: half are
+    certificate errors, placeholders or error pages. `web recheck` now also takes
+    `redirect_offdomain` rows, whole-name rule only, never a group claim (18 rows
+    verified), and has `--no-static` / `--no-archive`. (3) Internet Archive route in
+    `recheck.py` (`find_archived`: newest imprint-like capture ≤ 3 years of a host that
+    refuses our fetch; test on 40 blocked hosts: 16 copies, 10 naming the company) is
+    BUILT BUT NEVER RUN on the table — the permission system refused it; run only on the
+    user's word (`web recheck --no-static --no-browser`), every normal run uses
+    `--no-archive`. (4) Retry of the failed free queries (lists A/B/C, 8.5 h, ≈ 3 300 new
+    answers, still ≈ 60 % failures), cached-only apply WITHOUT the PfA rows (an apply
+    resets `website_source = search` rows of its part, and the Serper answers live in the
+    other cache): 683 sites written, mostly the same as before; then `web recheck`.
+    **Numbers 2026-12-12:** MaStR 58 477 names → verified 23 408, group 12 074, not
+    confirmed 2 433, dead / other 1 258, none 19 290; with WZ code 46 816 names →
+    **verified 19 151 (40.9 %)** / 30 331 of 72 234 rows, group 10 265, not confirmed
+    2 113, dead / other 934, none 14 345. PfA 3 766 names → **verified 2 549 (67.7 %)**,
+    group 574, not confirmed 227, dead / other 117, no website 293; verified + WZ 784
+    sites / 686 names. The free routes are exhausted: the rest is ≈ 10 000 energy-project
+    / person names without a site of their own, plus ≈ 4 300 ordinary names that need
+    paid search or a hand check. Backup: `companies_merged_DE_*.pre_apply.parquet`.
   - Run commands with variables through a script file (`export …` lines), never as a
     `VAR=… cmd` prefix. Backups: `companies_merged_DE_*.pre_contact.parquet`,
     `*.pre_serper.parquet`, `web/impressum_cache.pre_contact.parquet`.

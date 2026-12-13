@@ -23,3 +23,14 @@ def test_soft_name_numbered_series_needs_its_number():
 def test_is_imprint_needs_marker_and_postcode():
     assert recheck._is_imprint("Angaben gemäß § 5 TMG\nMuster GmbH\nHauptstraße 1\n28195 Bremen\n" + "x" * 200)
     assert not recheck._is_imprint("Seite nicht gefunden " * 30)
+
+
+def test_archive_captures_newest_imprint_page_within_three_years():
+    rows = [["timestamp", "original"],
+            ["20260115120000", "https://example.de/impressum"],
+            ["20260713120000", "https://example.de/impressum/"],        # same page, newer
+            ["20260101120000", "https://example.de/produkte"],           # no imprint path
+            ["20260101120000", "https://example.de/impressum.pdf"],      # not a page
+            ["20190101120000", "https://example.de/de/imprint"]]         # too old
+    got = recheck.archive_captures(rows, today="2026-12-11")
+    assert got == [("20260713120000", "https://example.de/impressum/")]

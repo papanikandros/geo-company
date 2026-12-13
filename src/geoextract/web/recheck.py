@@ -13,6 +13,11 @@ its own weaknesses, not the websites':
   spacing or a typo ("HIHHolzindustrie Hagenow" vs "HIH Holzindustrie Hagenow",
   "Wirtschaftsgesellschft"). Here: the WHOLE name key must appear in the imprint text,
   compared without spaces and with a small typo tolerance.
+* ``blocked``, still refused after the browser (2026-12-11) — the Internet Archive's copy
+  of the imprint page, not older than three years (``find_archived``; test on 40 such
+  hosts: 16 had a copy, 10 named the company).
+* ``redirect_offdomain`` — the domain forwards to another one whose imprint was read: the
+  whole-name comparison may confirm it (a renamed company), nothing else is concluded.
 
 What still does not name the company after that, on a living site with a readable imprint,
 is the site of somebody else the company belongs to or is managed by: ``website_relation =
@@ -40,6 +45,7 @@ from .discover import _GENERIC, _registered, name_tokens
 from .hygiene import host_of
 
 RETRY_VERDICTS = ("no_impressum", "blocked", "plz", "mismatch")
+SOFT_ONLY = ("redirect_offdomain",)   # the domain forwards elsewhere: only the whole-name comparison may confirm it
 BIG_PAGE = 2_000_000
 IMPRINT_PATHS = ["/impressum", "/impressum/", "/impressum.html", "/de/impressum", "/de/impressum/", "/imprint",
                  "/legal-notice", "/kontakt/impressum", "/service/impressum", "/unternehmen/impressum", "/legal/impressum"]
@@ -200,6 +206,67 @@ def find_rendered(session: requests.Session, host: str, courts=None, cities=None
     return None
 
 
+# --- archived copy ---------------------------------------------------------------------------
+
+ARCHIVE_CDX = "https://web.archive.org/cdx/search/cdx"
+ARCHIVE_MAX_AGE_DAYS = 1100       # an older imprint may name a former owner
+ARCHIVE_UA = "geoextract-research/0.1 (imprint check)"
+_ARCHIVE_PATH = re.compile(r"impress|imprint|legal-notice|anbieterkennzeichnung", re.IGNORECASE)
+
+
+def archive_captures(rows: list[list[str]], today: str | None = None) -> list[tuple[str, str]]:
+    """(timestamp, original url) of the imprint-like captures in a CDX answer, newest first,
+    one per url, none older than ``ARCHIVE_MAX_AGE_DAYS``."""
+    now = pd.Timestamp(today) if today else pd.Timestamp.now()
+    best: dict[str, tuple[str, str]] = {}
+    for row in rows:
+        if len(row) < 2 or not row[0].isdigit():
+            continue                              # the header line
+        ts, url = row[0], row[1]
+        path = urlsplit(url).path
+        if not _ARCHIVE_PATH.search(path) or re.search(r"\.(pdf|jpe?g|png|css|js)$", path, re.IGNORECASE):
+            continue
+        try:
+            age = (now - pd.Timestamp(ts[:8])).days
+        except ValueError:
+            continue
+        if age > ARCHIVE_MAX_AGE_DAYS:
+            continue
+        key = path.rstrip("/").lower()
+        if key not in best or ts > best[key][0]:
+            best[key] = (ts, url)
+    # the shortest path first ("/impressum" before "/en/service/imprint-archive")
+    return sorted(best.values(), key=lambda c: len(urlsplit(c[1]).path))[:3]
+
+
+def find_archived(session: requests.Session, host: str, courts=None, cities=None) -> dict | None:
+    """Imprint of ``host`` from the Internet Archive's copy, for a site that refuses our fetch
+    (bot protection) but let the archive in. The record's ``imp_url`` is the archive address,
+    so the provenance shows that a copy was read, and of which day."""
+    bare = host[4:] if host.startswith("www.") else host
+    try:
+        r = session.get(ARCHIVE_CDX, params={"url": bare + "/*", "output": "json", "filter": ["statuscode:200", "mimetype:text/html"],
+                                             "collapse": "urlkey", "fl": "timestamp,original", "limit": "-400"},
+                        headers={"User-Agent": ARCHIVE_UA}, timeout=45)
+        rows = r.json() if r.status_code == 200 and r.text.strip() else []
+    except (requests.RequestException, ValueError):
+        return None
+    for ts, url in archive_captures(rows):
+        time.sleep(1.0)
+        try:
+            page = session.get(f"https://web.archive.org/web/{ts}id_/{url}", headers={"User-Agent": ARCHIVE_UA}, timeout=45)
+        except requests.RequestException:
+            continue
+        if page.status_code != 200:
+            continue
+        text = impressum.page_text(page.text[:600_000])
+        if _is_imprint(text):
+            rec = _record(host, f"https://{host}/", text, f"https://web.archive.org/web/{ts}/{url}", courts, cities)
+            rec["status"], rec["final_host"], rec["redirected"] = "ok", host, False
+            return rec
+    return None
+
+
 # --- run -------------------------------------------------------------------------------------
 
 def _pool(fn, hosts: list[str], workers: int, tag: str) -> dict[str, dict]:
@@ -220,7 +287,7 @@ def _pool(fn, hosts: list[str], workers: int, tag: str) -> dict[str, dict]:
 
 
 def run(data_root: Path, scope: str, source: str | None = None, workers: int = 16, browser: bool = True,
-        browser_workers: int = 6, fetch: bool = True, dry_run: bool = False) -> pd.DataFrame:
+        browser_workers: int = 6, fetch: bool = True, dry_run: bool = False, archive: bool = True, static: bool = True) -> pd.DataFrame:
     import duckdb
     import geopandas as gpd
 
@@ -239,13 +306,13 @@ def run(data_root: Path, scope: str, source: str | None = None, workers: int = 1
     recs = {r["host"]: r for r in cache.to_dict("records")}
     hosts = sorted({h for h, _ in pre})
     status = {h: (recs.get(h) or {}).get("status") for h in hosts}
-    static = [h for h in hosts if status[h] == "no_impressum"]
+    no_page = [h for h in hosts if status[h] == "no_impressum"]
     blocked = [h for h in hosts if status[h] == "blocked"]
     counts: dict[str, int] = {}
     for _, v in pre:
         counts[v] = counts.get(v, 0) + 1
     print(f"[recheck] {scope}: {len(pre)} unconfirmed rows{' in source ' + source if source else ''} on {len(hosts)} hosts — "
-          f"verdicts {counts}; to refetch: {len(static)} without an imprint page, {len(blocked)} that refused the "
+          f"verdicts {counts}; to refetch: {len(no_page)} without an imprint page, {len(blocked)} that refused the "
           f"fetch; browser: {BROWSER if browser else 'off'}")
     if dry_run:
         return pd.DataFrame()
@@ -266,12 +333,23 @@ def run(data_root: Path, scope: str, source: str | None = None, workers: int = 1
             except Exception as exc:   # noqa: BLE001
                 return h, None, type(exc).__name__
 
-        new.update(_pool(one_static, static, workers, "static"))
+        if static:
+            new.update(_pool(one_static, no_page, workers, "static"))
         if browser and BROWSER:
-            todo = [h for h in static if h not in new] + blocked
-            if static:
+            todo = [h for h in no_page if h not in new] + blocked
+            if static and no_page:
                 time.sleep(60)               # let the network settle after the parallel plain fetches
             new.update(_pool(one_browser, todo, browser_workers, "browser"))
+        if archive:
+            def one_archive(h):
+                try:
+                    return h, find_archived(session, h, courts, cities), None
+                except Exception as exc:   # noqa: BLE001
+                    return h, None, type(exc).__name__
+
+            # only sites that answered us with a refusal: a site without an imprint today is
+            # not confirmed by an old copy, and "robots" stays untouched
+            new.update(_pool(one_archive, [h for h in blocked if h not in new], 2, "archive"))
         if new:
             today = time.strftime("%Y-%m-%d")
             for r in new.values():
@@ -283,7 +361,8 @@ def run(data_root: Path, scope: str, source: str | None = None, workers: int = 1
     impressum.ensure_columns(gdf)
     if "website_relation" not in gdf.columns:
         gdf["website_relation"] = pd.array([None] * len(gdf), dtype="string")
-    need = gdf["website"].notna() & gdf["website_host"].notna() & gdf["name"].notna() & gdf["website_verified"].isin(RETRY_VERDICTS)
+    need = (gdf["website"].notna() & gdf["website_host"].notna() & gdf["name"].notna()
+            & gdf["website_verified"].isin(RETRY_VERDICTS + SOFT_ONLY))
     if source:
         need &= gdf["source"].astype("string").str.contains(source, regex=False).fillna(False)
     rows = gdf.index[need]
@@ -310,6 +389,8 @@ def run(data_root: Path, scope: str, source: str | None = None, workers: int = 1
             impressum.write_row(gdf, i, rec, v, today)
             stats[f"{old} → verified"] = stats.get(f"{old} → verified", 0) + 1
             continue
+        if old in SOFT_ONLY:
+            continue                         # a forward to somebody else's site: no group claim from that alone
         if v == "name":
             v = "mismatch"                   # shares words with the imprint's owner, but is not it
         gdf.at[i, "website_verified"] = v

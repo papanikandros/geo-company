@@ -109,6 +109,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_web_rc.add_argument("--workers", type=int, default=16)
     p_web_rc.add_argument("--browser-workers", type=int, default=6)
     p_web_rc.add_argument("--no-browser", action="store_true", help="skip the Chromium retry")
+    p_web_rc.add_argument("--no-static", action="store_true", help="skip the plain re-fetch")
+    p_web_rc.add_argument("--no-archive", action="store_true", help="skip the Internet Archive copy for sites that refuse the fetch")
     p_web_rc.add_argument("--no-fetch", action="store_true", help="only re-compare the imprints already cached")
     p_web_rc.add_argument("--dry-run", action="store_true", help="counts only, no fetch, no write")
     _add_common(p_web_rc)
@@ -264,7 +266,8 @@ def main(argv: list[str] | None = None) -> int:
         from .web import recheck as web_recheck
         web_recheck.run(_paths.data_root(args.data_dir), _config.scope_name(args.scope), source=args.source,
                         workers=args.workers, browser=not args.no_browser, browser_workers=args.browser_workers,
-                        fetch=not args.no_fetch, dry_run=args.dry_run)
+                        fetch=not args.no_fetch, dry_run=args.dry_run, archive=not args.no_archive,
+                        static=not args.no_static)
         return 0
     if args.command == "web" and args.web_cmd == "siblings":
         from . import config as _config
