@@ -30,6 +30,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -211,6 +212,21 @@ def find_rendered(session: requests.Session, host: str, courts=None, cities=None
 ARCHIVE_CDX = "https://web.archive.org/cdx/search/cdx"
 ARCHIVE_MAX_AGE_DAYS = 1100       # an older imprint may name a former owner
 ARCHIVE_UA = "geoextract-research/0.1 (imprint check)"
+ARCHIVE_PACE_S = 4.0              # one index query per 4 s over all workers; 2 unpaced workers were refused after ≈ 70 hosts
+ARCHIVE_TRIES = 3
+ARCHIVE_REFUSED_WAIT = 90.0
+_archive_lock = threading.Lock()
+_archive_last = [0.0]
+
+
+def _archive_pace() -> None:
+    with _archive_lock:
+        wait = _archive_last[0] + ARCHIVE_PACE_S - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        _archive_last[0] = time.monotonic()
+
+
 _ARCHIVE_PATH = re.compile(r"impress|imprint|legal-notice|anbieterkennzeichnung", re.IGNORECASE)
 
 
@@ -244,13 +260,24 @@ def find_archived(session: requests.Session, host: str, courts=None, cities=None
     (bot protection) but let the archive in. The record's ``imp_url`` is the archive address,
     so the provenance shows that a copy was read, and of which day."""
     bare = host[4:] if host.startswith("www.") else host
-    try:
-        r = session.get(ARCHIVE_CDX, params={"url": bare + "/*", "output": "json", "filter": ["statuscode:200", "mimetype:text/html"],
-                                             "collapse": "urlkey", "fl": "timestamp,original", "limit": "-400"},
-                        headers={"User-Agent": ARCHIVE_UA}, timeout=45)
-        rows = r.json() if r.status_code == 200 and r.text.strip() else []
-    except (requests.RequestException, ValueError):
-        return None
+    rows = None
+    for attempt in range(ARCHIVE_TRIES):
+        _archive_pace()
+        try:
+            r = session.get(ARCHIVE_CDX, params={"url": bare + "/*", "output": "json", "filter": ["statuscode:200", "mimetype:text/html"],
+                                                 "collapse": "urlkey", "fl": "timestamp,original", "limit": "-400"},
+                            headers={"User-Agent": ARCHIVE_UA}, timeout=45)
+            if r.status_code == 200:
+                rows = r.json() if r.text.strip() else []
+                break
+        except ValueError:
+            rows = []
+            break
+        except requests.RequestException:
+            pass
+        time.sleep(ARCHIVE_REFUSED_WAIT)      # the archive refuses for about a minute after too many requests
+    if rows is None:
+        raise RuntimeError("archive refused")   # counted as an error by the pool, not as "no copy"
     for ts, url in archive_captures(rows):
         time.sleep(1.0)
         try:

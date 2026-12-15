@@ -129,6 +129,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_web_hu.add_argument("--workers", type=int, default=8)
     p_web_hu.add_argument("--dry-run", action="store_true", help="no fetch, no write")
     _add_common(p_web_hu)
+    p_web_th = web_sub.add_parser("tophit", help="stage 3h: top search hit from the cached answers as website when the "
+                                                 "site or the result names the company (no imprint proof needed)")
+    p_web_th.add_argument("--scope", default="bremen", help='state (name/code) or "DE"')
+    p_web_th.add_argument("--source", default="abwaerme", help="dataset whose rows without a usable site are treated")
+    p_web_th.add_argument("--workers", type=int, default=8)
+    p_web_th.add_argument("--review", default=None, help="write the decision per company name to this csv file")
+    p_web_th.add_argument("--dry-run", action="store_true", help="judge and list, no table write")
+    _add_common(p_web_th)
     p_web_cc =web_sub.add_parser("ccindex", help="stage 3c: website candidates from the Common Crawl .de domain list")
     p_web_cc.add_argument("cc_cmd", choices=["build", "match"], help="build the sorted .de index / match companies against it")
     p_web_cc.add_argument("--scope", default="bremen", help='state (name/code) or "DE"')
@@ -284,6 +292,15 @@ def main(argv: list[str] | None = None) -> int:
                      sources=[s.strip() for s in args.sources.split(",") if s.strip()], wz_only=not args.all_mastr,
                      routes=tuple(r.strip() for r in args.routes.split(",")) if args.routes else web_hunt.ROUTES,
                      workers=args.workers, dry_run=args.dry_run)
+        return 0
+    if args.command == "web" and args.web_cmd == "tophit":
+        from pathlib import Path as _Path
+
+        from . import config as _config
+        from . import paths as _paths
+        from .web import tophit as web_tophit
+        web_tophit.run(_paths.data_root(args.data_dir), _config.scope_name(args.scope), source=args.source,
+                       workers=args.workers, dry_run=args.dry_run, review=_Path(args.review) if args.review else None)
         return 0
     if args.command == "web" and args.web_cmd == "ccindex":
         from . import config as _config

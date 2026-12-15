@@ -288,6 +288,42 @@ business emails only (GDPR).
     sites / 686 names. The free routes are exhausted: the rest is ≈ 10 000 energy-project
     / person names without a site of their own, plus ≈ 4 300 ordinary names that need
     paid search or a hand check. Backup: `companies_merged_DE_*.pre_apply.parquet`.
+  - **Round 2026-12-15 (NOT on badserver1).** (1) Internet Archive route run on the
+    user's word. Unpaced, the archive refused after ≈ 70 hosts and the code counted that
+    as "no copy" — now one index query per 4 s over all workers, retry after a refusal,
+    refusals reported as errors. MaStR: 686 blocked hosts → 153 imprint copies, 311 rows
+    verified, 223 → group; PfA: 88 hosts → 15 copies, 31 rows verified.
+    (2) **Stage 3h `geoextract web tophit --source abwaerme` (`web/tophit.py`)** after the
+    user typed two "missing" PfA companies into a browser and got the right site first
+    ("ABB Stotz-Kontakt GmbH" → a company page below `new.abb.com`; "AC-Ditter GmbH" →
+    `aluconcept.com`, the parent). The search HAD returned both; `search.run` threw them
+    away (bare domain `abb.com` did not answer; a parent's imprint is only accepted when
+    the domain is the company's name). The new stage reads both search caches (no new
+    query) for rows without a usable site (none / dead / parked / forwarding elsewhere),
+    opens the hits in the first three places and accepts: an imprint page reached from the
+    hit that names the company (`name`, `name+plz`); the site naming the company on its
+    home page or a page linked from it (`website_verified = site_mention`); result title
+    with the name + domain that IS the name (`search_title`). `website_source =
+    search_hit`. Three trials + hand checks shaped the guards: a domain answering > 20
+    cached queries is a third party unless it is the company's name (directories, register
+    mirrors, job portals); a page deep inside another site proves nothing; portal profile
+    and member-list pages are out; a town's own site only with name + postcode; a foreign
+    domain must name the company with its town or postcode (a web shop names the brand)
+    and never beats the name domain. Hand check of the last trial (85 decisions): imprint
+    ≈ 33/37, title 22/22, site mention ≈ 16/22 before the town-site and web-shop guards.
+    PfA: 430 names tried → 164 accepted (35 imprint-verified, 42 title, 87 site mention).
+    `site_mention` / `search_title` are NOT imprint-verified: report them on their own
+    line. Known gap: the path of a company page on a group domain was lost in this run
+    (fixed in `_keep` afterwards; ABB carries `https://new.abb.com`). Not yet run for
+    MaStR. Excel for the user: `data/exports/pfa_rows_without_website_<date>.xlsx` =
+    ONE table, the platform's own rows (one per potential) of the sites with no or a dead
+    website.
+    **Numbers 2026-12-15:** MaStR with WZ code 46 816 names → **verified 19 271
+    (41.2 %)**, search hit 13, group 10 300, not confirmed 1 960, dead / other 926, none
+    14 338; MaStR all names verified 23 550. PfA 3 766 names → **verified 2 598
+    (69.0 %)**, search hit (site names the company, no imprint proof) 125, group 572,
+    not confirmed 209, unchecked 6, dead / other 65, no website 191.
+    Backups: `companies_merged_DE_*.pre_archive.parquet`, `*.pre_tophit.parquet`.
   - Run commands with variables through a script file (`export …` lines), never as a
     `VAR=… cmd` prefix. Backups: `companies_merged_DE_*.pre_contact.parquet`,
     `*.pre_serper.parquet`, `web/impressum_cache.pre_contact.parquet`.
