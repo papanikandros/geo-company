@@ -64,6 +64,9 @@ COMPANY_COLUMNS: dict[str, tuple[str, bool, str]] = {
     "website_replaced_source": ("string", True, "where that replaced website had come from"),
     "website_relation": ("string", True, "own (the company's site) | group (site of its parent or manager, "
                                          "taken from the company's own contact domain) — stage 3e, 2026-12-03"),
+    "website_absent": ("string", True, "why no website is expected, set only when website is empty: directories_only "
+                                       "(the search answers for the name hold directories and third parties only) | "
+                                       "hand_checked (a person looked and found none) — stage 3h, 2026-12-20"),
 }
 
 CONTRACT_ORDER = list(COMPANY_COLUMNS)

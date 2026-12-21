@@ -136,6 +136,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_web_th.add_argument("--workers", type=int, default=8)
     p_web_th.add_argument("--review", default=None, help="write the decision per company name to this csv file")
     p_web_th.add_argument("--dry-run", action="store_true", help="judge and list, no table write")
+    p_web_th.add_argument("--deep", action="store_true", help="browser and Internet Archive for pages the plain fetch cannot read")
+    p_web_th.add_argument("--cases", default=None, help="write one JSON line per name without an imprint-verified site "
+                                                        "(search results + page excerpts) to this file")
+    p_web_th.add_argument("--judgement", default=None, help="apply this JSON list of verdicts on the --cases file "
+                                                            "(no fetch; written as llm_judged, not imprint-verified)")
+    p_web_th.add_argument("--unconfirmed", action="store_true", help="treat the rows with a living but unconfirmed or "
+                                                                     "unchecked site instead of the rows without one")
+    p_web_th.add_argument("--hand", default=None, help="apply this JSON list of hand-check results (site, or no_website)")
     _add_common(p_web_th)
     p_web_cc =web_sub.add_parser("ccindex", help="stage 3c: website candidates from the Common Crawl .de domain list")
     p_web_cc.add_argument("cc_cmd", choices=["build", "match"], help="build the sorted .de index / match companies against it")
@@ -299,8 +307,18 @@ def main(argv: list[str] | None = None) -> int:
         from . import config as _config
         from . import paths as _paths
         from .web import tophit as web_tophit
+        if args.hand:
+            web_tophit.apply_hand(_paths.data_root(args.data_dir), _config.scope_name(args.scope), args.source,
+                                  _Path(args.hand), dry_run=args.dry_run)
+            return 0
+        if args.judgement:
+            web_tophit.apply_judgement(_paths.data_root(args.data_dir), _config.scope_name(args.scope), args.source,
+                                       _Path(args.cases), _Path(args.judgement), dry_run=args.dry_run,
+                                       review=_Path(args.review) if args.review else None, unconfirmed=args.unconfirmed)
+            return 0
         web_tophit.run(_paths.data_root(args.data_dir), _config.scope_name(args.scope), source=args.source,
-                       workers=args.workers, dry_run=args.dry_run, review=_Path(args.review) if args.review else None)
+                       workers=args.workers, dry_run=args.dry_run, review=_Path(args.review) if args.review else None,
+                       deep=args.deep, cases=_Path(args.cases) if args.cases else None, unconfirmed=args.unconfirmed)
         return 0
     if args.command == "web" and args.web_cmd == "ccindex":
         from . import config as _config

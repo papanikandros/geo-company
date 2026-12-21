@@ -545,7 +545,7 @@ SERVE_API_MAX_EXPORT_ROWS = int(os.environ.get("GEOEXTRACT_API_MAX_EXPORT_ROWS",
 
 # --- Serve build (queue item 7, serve-plan.md S1) -------------------------------------------
 SERVE_PUBLIC_DROP = {"email", "geometry"}          # never in a public download
-SERVE_EXTRA_PUBLIC = ["website_kind", "website_host", "website_listing", "website_source", "website_relation",
+SERVE_EXTRA_PUBLIC = ["website_kind", "website_host", "website_listing", "website_source", "website_relation", "website_absent",
                       "hr_name", "hr_matched_name", "register_score", "hr_candidates",
                       "wd_id", "wd_operator_id", "wd_brand_id", "wd_website", "wd_industry", "wd_lei",
                       "wd_legal_form", "wd_parent", "wd_inception", "wd_dissolved",

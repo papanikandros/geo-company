@@ -35,6 +35,7 @@ from __future__ import annotations
 import bisect
 import concurrent.futures as cf
 import json
+import os
 import re
 import threading
 import time
@@ -53,6 +54,12 @@ from .hygiene import host_of
 MAX_RANK = 3
 MAX_CANDIDATES = 3
 MAX_PAGES = 8
+DECISIONS_DAYS = 3
+THIN_PAGE = 300          # characters of text below which a page counts as not read
+JUDGED = "llm_judged"                      # website_verified: a language model read the pages; not imprint-verified
+UNCONFIRMED = ("no_impressum", "plz", "blocked", "robots")   # a living site without imprint proof
+HAND = "hand_checked"                     # website_verified / website_absent: settled by a hand check
+ABSENT_DIRECTORIES = "directories_only"    # website_absent: the search answered, but only with directories and third parties
 RARE_MAX = 20            # cached queries a domain may answer and still count as one company's (or one group's) site
 LONG_LABEL = 10          # a name word this long that is the domain needs no further proof at rank 1
 _LISTING = re.compile(r"mitglied|member|partner|kunden|referenz|uebersicht|hersteller|aussteller|firmen|anbieter|lieferant|"
@@ -217,12 +224,15 @@ def candidates(name: object, res: dict[str, list[dict]], freq: dict[str, int] | 
 class Pages:
     """Page texts by address, fetched once; robots.txt respected, one request per second per host."""
 
-    def __init__(self) -> None:
+    def __init__(self, deep: bool = False) -> None:
         self.session = requests.Session()
         self.lock = threading.Lock()
         self.text: dict[str, tuple[str, str] | None] = {}
         self.robots: dict[str, bool] = {}
         self.n = 0
+        self.deep = deep                       # browser, then archive copy, when the plain fetch reads nothing
+        self.browser = threading.Semaphore(3)
+        self.routes: dict[str, int] = {}
 
     def allowed(self, host: str) -> bool:
         with self.lock:
@@ -245,6 +255,24 @@ class Pages:
             r = recheck._get(self.session, url, limit=600_000)
             if r is not None and r[2] == 200:
                 got = (r[1], impressum.page_text(r[1]))
+            route = "plain"
+            if self.deep and (got is None or len(got[1]) < THIN_PAGE):
+                html = None
+                try:
+                    with self.browser:
+                        html = recheck.render(url)          # a page built by scripts, or a site that refuses plain clients
+                except RuntimeError:
+                    html = None
+                if html and len(impressum.page_text(html)) >= THIN_PAGE:
+                    got, route = (html, impressum.page_text(html)), "browser"
+                else:
+                    recheck._archive_pace()
+                    a = recheck._get(self.session, f"https://web.archive.org/web/2id_/{url}", limit=600_000)
+                    if a is not None and a[2] == 200 and len(impressum.page_text(a[1])) >= THIN_PAGE:
+                        got, route = (a[1], impressum.page_text(a[1])), "archive"
+            if got is not None:
+                with self.lock:
+                    self.routes[route] = self.routes.get(route, 0) + 1
         with self.lock:
             self.text[url] = got
             self.n += 1
@@ -263,7 +291,8 @@ def key_links(html: str, base: str, reg: str) -> list[str]:
     return out
 
 
-def judge(name: object, postcode: object, cand: dict, pages: Pages, city: object = None) -> dict | None:
+def judge(name: object, postcode: object, cand: dict, pages: Pages, city: object = None,
+          trace: list | None = None) -> dict | None:
     """Evidence for one candidate domain: ``{"url", "verdict", "evidence", "imp_url"}`` or None."""
     hit_urls = [u for _, u, _ in cand["hits"]][:2]
     host = cand["hits"][0][2]
@@ -280,6 +309,8 @@ def judge(name: object, postcode: object, cand: dict, pages: Pages, city: object
         html, text = got
         if _registered(host_of(url) or "") != cand["reg"]:
             continue
+        if trace is not None:
+            trace.append(url)
         deep_hit = url in hit_urls and url.rstrip("/") != home.rstrip("/") and not cand["label"]
         listing = not cand["label"] and url.rstrip("/") != home.rstrip("/") and (
             bool(THIRD_PARTY_PATH.search(urlsplit(url).path)) or _LISTING.search(urlsplit(url).path) is not None
@@ -328,39 +359,249 @@ def _keep(name: object, cand: dict, hit_urls: list[str], home: str) -> str:
     return home.rstrip("/")
 
 
+def settle(verdict: str | None, reg: str, label: bool, places: set[str]) -> str | None:
+    """Final verdict of an accepted hit (hand check of the energy-register run, 2026-12-20).
+    A domain that is a place name (``oberkotzau.de`` for "Haidberg Oberkotzau 3",
+    ``schwalmtal.de`` for "Windpark Schwalmtal II") names every local firm and project:
+    only an imprint with the company's postcode counts. An imprint WITHOUT the postcode on
+    a domain that is not the company's name is no verification (``parkhotel-sonnenhof.de``
+    for "Sonnenhof GmbH", a trade magazine for "… Erneuerbare Energien"): it stays a mention."""
+    if verdict is None:
+        return None
+    if label_of(reg) in places and verdict != "name+plz":
+        return None
+    if verdict == "name" and not label:
+        return "site_mention"
+    return verdict
+
+
+def revise(gdf: pd.DataFrame, part: pd.Series, places: set[str]) -> dict[str, int]:
+    """Earlier rows of this stage under today's ``settle`` rules: downgraded or cleared."""
+    out: dict[str, int] = {}
+    mine = part & (gdf["website_source"].astype("string") == "search_hit").fillna(False)
+    for i in gdf.index[mine]:
+        host, v = gdf.at[i, "website_host"], gdf.at[i, "website_verified"]
+        if not isinstance(host, str) or not isinstance(v, str):
+            continue
+        new = settle(v, _registered(host), label_is_name(gdf.at[i, "name"], host), places)
+        if new == v:
+            continue
+        out[f"{v} → {new}"] = out.get(f"{v} → {new}", 0) + 1
+        if new is None:
+            for c in ("website", "website_host", "website_kind", "website_source", "website_verified", "website_verified_at",
+                      "website_relation", "imp_url"):
+                if c in gdf.columns:
+                    gdf.at[i, c] = pd.NA
+        else:
+            gdf.at[i, "website_verified"] = new
+            if "website_relation" in gdf.columns:
+                gdf.at[i, "website_relation"] = "group"
+            gdf.at[i, "website_kind"] = "group"
+    return out
+
+
 def targets(gdf: pd.DataFrame, source: str) -> pd.Series:
     part = gdf["source"].astype("string").str.contains(source, regex=False).fillna(False).astype(bool)
     v = gdf["website_verified"].astype("string")
     rel = gdf["website_relation"].astype("string").fillna("") if "website_relation" in gdf.columns else ""
     none = gdf["website"].isna()
-    unusable = ~none & v.notna() & ~v.isin(USABLE + ("site_mention", "search_title")) & (rel != "group")
-    return part & gdf["name"].notna() & (none | unusable)
+    unusable = ~none & v.notna() & ~v.isin(USABLE + ("site_mention", "search_title", JUDGED, HAND)) & (rel != "group")
+    # what this stage wrote without imprint proof is judged again on a rerun (rules change; nothing else is reset)
+    again = (gdf["website_source"].astype("string") == "search_hit") & v.isin(("site_mention", "search_title"))
+    return part & gdf["name"].notna() & (none | unusable | again)
 
 
-def run(data_root: Path, scope: str, source: str = "abwaerme", workers: int = 8, dry_run: bool = False,
-        review: Path | None = None) -> pd.DataFrame:
+def unconfirmed_targets(gdf: pd.DataFrame, source: str) -> pd.Series:
+    """Rows with a living site the imprint stage could not confirm, or never looked at."""
+    part = gdf["source"].astype("string").str.contains(source, regex=False).fillna(False).astype(bool)
+    v = gdf["website_verified"].astype("string")
+    rel = gdf["website_relation"].astype("string").fillna("")
+    return part & gdf["name"].notna() & gdf["website"].notna() & (v.isna() | v.isin(UNCONFIRMED)) & (rel != "group")
+
+
+def apply_judgement(data_root: Path, scope: str, source: str, cases: Path, verdicts: Path,
+                    dry_run: bool = False, review: Path | None = None, unconfirmed: bool = False) -> pd.DataFrame:
+    """Write the verdicts a language model (or a person) gave on the case file of ``run``.
+
+    ``verdicts``: JSON list of {case (1-based line of ``cases``), company, verdict own | group |
+    none | unclear, website, confidence high | medium | low, reason}. Written only: own / group
+    with high or medium confidence whose domain stands in the case's own search results or
+    candidates (no address from the model's memory); ``website_verified = llm_judged``,
+    ``website_source = llm_judge`` — NOT imprint-verified. A confident "none" removes an
+    unverified search hit of this stage. Everything else goes to the review list unchanged."""
     import geopandas as gpd
 
     from .. import export
     gdf = gpd.read_parquet(paths.merged_parquet(data_root, scope, "4326"))
     impressum.ensure_columns(gdf)
-    need = targets(gdf, source)
+    case_list = [json.loads(line) for line in Path(cases).read_text().split("\n") if line.strip()]
+    todo = unconfirmed_targets(gdf, source) if unconfirmed else targets(gdf, source)
+    today = time.strftime("%Y-%m-%d")
+    tally: dict[str, int] = {}
+    log = []
+    for v in json.loads(Path(verdicts).read_text()):
+        c = case_list[int(v["case"]) - 1]
+        name, verdict, url, conf = c["name"], v.get("verdict"), v.get("website"), v.get("confidence")
+        known = {_registered(h) for h in (host_of(r["url"]) for r in c["search_results"]) if h} | {x["domain"] for x in c["candidates"]}
+        rows = gdf.index[todo & (gdf["name"] == name)]
+        if " ".join(str(v.get("company")).split()) != " ".join(name.split()):
+            action = "skipped: company does not match the case"
+        elif verdict in ("own", "group") and conf in ("high", "medium") and isinstance(url, str) and url.startswith("http"):
+            action = "written" if host_of(url) and _registered(host_of(url)) in known else "hand check: address not in the search results"
+        elif verdict == "none" and conf in ("high", "medium"):
+            action = "search hit removed"
+        else:
+            action = "hand check"
+        n = 0
+        for i in rows:
+            if dry_run:
+                break
+            mine = isinstance(gdf.at[i, "website_source"], str) and gdf.at[i, "website_source"] in ("search_hit", "llm_judge")
+            if action == "written":
+                if not mine and gdf.at[i, "website_host"] != host_of(url):
+                    impressum.keep_replaced(gdf, i)
+                gdf.at[i, "website"] = url
+                gdf.at[i, "website_host"] = host_of(url)
+                gdf.at[i, "website_kind"] = "group" if verdict == "group" else "own"
+                gdf.at[i, "website_source"] = "llm_judge"
+                gdf.at[i, "website_verified"] = JUDGED
+                gdf.at[i, "website_verified_at"] = today
+                gdf.at[i, "website_relation"] = verdict
+                n += 1
+            elif action == "search hit removed" and mine:
+                for col in ("website", "website_host", "website_kind", "website_source", "website_verified", "website_relation"):
+                    gdf.at[i, col] = pd.NA
+                gdf.at[i, "website_verified_at"] = today
+                n += 1
+        key = action if action != "search hit removed" or n or dry_run else "none of the candidates (no site to remove)"
+        tally[key] = tally.get(key, 0) + 1
+        log.append({"case": v["case"], "name": name, "town": c.get("town"), "verdict": verdict, "confidence": conf,
+                    "website": url, "reason": v.get("reason"), "action": key, "rows": n,
+                    "rule_website": (c.get("rule_result") or {}).get("website")})
+    print(f"[tophit] judgement applied, names by action {tally}")
+    if review is not None:
+        pd.DataFrame(log).to_csv(review, index=False)
+        print(f"[tophit] review list → {review}")
+    if not dry_run:
+        for p in [*export.write_merged(gdf, data_root, scope), export.write_summary(gdf, data_root, scope, None, {})]:
+            print(f"[out] {p}")
+    return gdf
+
+
+def apply_hand(data_root: Path, scope: str, source: str, results: Path, dry_run: bool = False) -> pd.DataFrame:
+    """Write a hand check: JSON list of {name, verdict own | group | no_website | unclear, website, note}.
+
+    Only rows of ``source`` without a usable site are touched. own / group →
+    ``website_verified = hand_checked``, ``website_source = hand_check`` (not imprint-verified);
+    no_website → ``website_absent = hand_checked`` and a dead site is cleared."""
+    import geopandas as gpd
+
+    from .. import export
+    gdf = gpd.read_parquet(paths.merged_parquet(data_root, scope, "4326"))
+    impressum.ensure_columns(gdf)
+    if "website_absent" not in gdf.columns:
+        gdf["website_absent"] = pd.array([None] * len(gdf), dtype="string")
+    todo = targets(gdf, source)
+    today = time.strftime("%Y-%m-%d")
+    tally: dict[str, int] = {}
+    for v in json.loads(Path(results).read_text()):
+        rows = gdf.index[todo & (gdf["name"] == v["name"])]
+        verdict, url = v.get("verdict"), v.get("website")
+        site = verdict in ("own", "group") and isinstance(url, str) and url.startswith("http") and host_of(url)
+        key = "no row" if not len(rows) else verdict if site or verdict == "no_website" else "left open"
+        tally[key] = tally.get(key, 0) + 1
+        if dry_run or key in ("no row", "left open"):
+            continue
+        for i in rows:
+            if site:
+                impressum.keep_replaced(gdf, i)
+                gdf.at[i, "website"] = url
+                gdf.at[i, "website_host"] = host_of(url)
+                gdf.at[i, "website_kind"] = "group" if verdict == "group" else "own"
+                gdf.at[i, "website_source"] = "hand_check"
+                gdf.at[i, "website_verified"] = HAND
+                gdf.at[i, "website_relation"] = verdict
+                gdf.at[i, "website_absent"] = pd.NA
+            else:
+                impressum.keep_replaced(gdf, i)
+                for col in ("website", "website_host", "website_kind", "website_source", "website_verified", "website_relation"):
+                    gdf.at[i, col] = pd.NA
+                gdf.at[i, "website_absent"] = HAND
+            gdf.at[i, "website_verified_at"] = today
+    print(f"[tophit] hand check applied, names by result {tally}")
+    if not dry_run:
+        for p in [*export.write_merged(gdf, data_root, scope), export.write_summary(gdf, data_root, scope, None, {})]:
+            print(f"[out] {p}")
+    return gdf
+
+
+def excerpt(text: str, words: list[str], limit: int = 1800) -> str:
+    """The start of a page plus the passages around the given words, at most ``limit`` characters."""
+    text = re.sub(r"\n\s*\n+", "\n", text).strip()
+    out = text[:500]
+    low = text.lower()
+    for w in words:
+        pos = low.find(w.lower(), 500) if len(w) >= 3 else -1
+        if pos > 0 and len(out) < limit:
+            out += "\n[…]\n" + text[max(500, pos - 250):pos + 350]
+    return out[:limit]
+
+
+def run(data_root: Path, scope: str, source: str = "abwaerme", workers: int = 8, dry_run: bool = False,
+        review: Path | None = None, deep: bool = False, cases: Path | None = None,
+        unconfirmed: bool = False) -> pd.DataFrame:
+    """``unconfirmed``: treat the rows with a living but unconfirmed (or unchecked) site
+    instead; the present site is the first candidate, only an imprint proof is written,
+    everything else goes to the case file. ``deep``: pages the plain fetch cannot read go through the browser and the Internet
+    Archive, and saved decisions are ignored. ``cases``: one JSON line per name that ends
+    without an imprint-verified site — company, search results, page excerpts — as input
+    for a judgement by a language model or a person."""
+    import geopandas as gpd
+
+    from .. import export
+    gdf = gpd.read_parquet(paths.merged_parquet(data_root, scope, "4326"))
+    impressum.ensure_columns(gdf)
+    places = {p.replace(" ", "") for p in search.place_keys(gdf, data_root)}
+    part = gdf["source"].astype("string").str.contains(source, regex=False).fillna(False).astype(bool)
+    revised = revise(gdf, part, places)
+    if revised:
+        print(f"[tophit] earlier rows revised under the current rules: {revised}")
+    need = unconfirmed_targets(gdf, source) if unconfirmed else targets(gdf, source)
     rows = gdf[need]
     answers = load_answers(data_root)
     sorted_q = sorted(answers)
     freq = domain_frequency(answers)
-    places = {p.replace(" ", "") for p in search.place_keys(gdf, data_root)}
     print(f"[tophit] {scope}/{source}: {len(rows)} rows / {rows['name'].nunique()} names without a usable site; "
           f"{len(answers)} cached answers")
     jobs = []
+    traces: dict[str, dict[str, list[str]]] = {}
+    hits_of: dict[str, list[dict]] = {}
     for name, g in rows.groupby("name"):
         legal = [v for c in ("legal_name", "hr_name") if c in g.columns for v in g[c].dropna().unique()]
         res = answers_for([name, *legal], answers, sorted_q)
         cands = candidates(name, res, freq) if res else []
+        if unconfirmed:
+            site = g["website"].dropna().iloc[0]
+            host = host_of(site)
+            if host:
+                reg = _registered(host)
+                cands = [{"reg": reg, "hits": [(0, site, host)], "label": label_is_name(name, host), "title": False,
+                          "best_rank": 0, "n_queries": 0}, *[c for c in cands if c["reg"] != reg][:2]]
+        if cases is not None:
+            seen_u, top = set(), []
+            for q, hits in res.items():
+                for h in sorted(hits, key=lambda h: int(h.get("rank") or 99))[:5]:
+                    if h.get("url") not in seen_u:
+                        seen_u.add(h.get("url"))
+                        top.append({"rank": int(h.get("rank") or 99), "url": h.get("url"), "title": h.get("title"),
+                                    "snippet": (h.get("content") or "")[:220]})
+            hits_of[name] = sorted(top, key=lambda t: t["rank"])[:10]
         jobs.append((name, g, len(res), cands))
+    if os.environ.get("GEOEXTRACT_TOPHIT_LIMIT"):          # trial on the first names only
+        jobs = jobs[:int(os.environ["GEOEXTRACT_TOPHIT_LIMIT"])]
     print(f"[tophit] names with cached answers {sum(1 for j in jobs if j[2])}, with an own-looking site in the first {MAX_RANK} places "
           f"{sum(1 for j in jobs if j[3])}")
-    pages = Pages()
+    pages = Pages(deep=deep)
 
     def one(job):
         name, g, n_res, cands = job
@@ -369,37 +610,54 @@ def run(data_root: Path, scope: str, source: str = "abwaerme", workers: int = 8,
         best = None
         for c in cands:
             try:
-                got = judge(name, plz, c, pages, city)
+                tr: list[str] = []
+                traces.setdefault(name, {})[c["reg"]] = tr
+                got = judge(name, plz, c, pages, city, tr)
             except Exception as exc:   # noqa: BLE001
                 got = None
                 print(f"[tophit] {name}: {type(exc).__name__} on {c['reg']}")
             if got is None:
                 continue
-            # a town's own site (eislingen.de, mering.de) names every local firm: only its imprint with the
-            # company's postcode counts (wvs.sollstedt.de for "Wärmeversorgung Sollstedt GmbH")
-            if label_of(c["reg"]) in places and not c["label"] and got["verdict"] != "name+plz":
-                continue
             got.update(reg=c["reg"], best_rank=c["best_rank"], n_queries=c["n_queries"], label=c["label"])
             def order(g):
                 return {"name+plz": 0, "name": 1}.get(g["verdict"], 2 if g["label"] else 3)
+            got["verdict"] = settle(got["verdict"], c["reg"], c["label"], places)
+            if got["verdict"] is None:
+                continue
             if best is None or order(got) < order(best):
                 best = got
             if best["verdict"] in ("name+plz", "name"):
                 break
         return name, best
 
+    # the judging is hours of page fetches: its decisions are kept on disk, a rerun within
+    # DECISIONS_DAYS judges only the names not yet decided (a crash in the write step costs nothing)
+    keep = data_root / "geoextract" / "web" / f"tophit_decisions_{scope}_{source}{'_unconfirmed' if unconfirmed else ''}.json"
     done: dict[str, dict | None] = {}
+    if not deep and cases is None and keep.exists() and time.time() - keep.stat().st_mtime < DECISIONS_DAYS * 86400:
+        done = json.loads(keep.read_text())
+        print(f"[tophit] {len(done)} decisions of an earlier run reused ({keep.name})")
+    todo = [j for j in jobs if j[3] and j[0] not in done]
     t0 = time.time()
     with cf.ThreadPoolExecutor(workers) as pool:
-        for k, (name, best) in enumerate(pool.map(one, [j for j in jobs if j[3]]), start=1):
+        for k, (name, best) in enumerate(pool.map(one, todo), start=1):
             done[name] = best
             if k % 50 == 0:
-                print(f"[tophit] {k} names judged, {sum(1 for b in done.values() if b)} accepted, {pages.n} pages ({time.time() - t0:.0f} s)")
+                print(f"[tophit] {k}/{len(todo)} names judged, {sum(1 for b in done.values() if b)} accepted, {pages.n} pages "
+                      f"({time.time() - t0:.0f} s)")
+            if k % 500 == 0:
+                keep.write_text(json.dumps(done, ensure_ascii=False))
+    if todo:
+        keep.write_text(json.dumps(done, ensure_ascii=False))
     today = time.strftime("%Y-%m-%d")
     tally: dict[str, int] = {}
     log = []
     for name, g, n_res, cands in jobs:
         best = done.get(name)
+        if best:
+            best = dict(best, verdict=settle(best["verdict"], best["reg"], best["label"], places))
+            if best["verdict"] is None:
+                best = None
         log.append({"name": name, "town": g["address_city"].dropna().iloc[0] if g["address_city"].notna().any() else None,
                     "rows": len(g), "cached_queries": n_res, "candidates": ", ".join(c["reg"] for c in cands),
                     "website": best["url"] if best else None, "verdict": best["verdict"] if best else None,
@@ -409,11 +667,13 @@ def run(data_root: Path, scope: str, source: str = "abwaerme", workers: int = 8,
             tally["nothing accepted"] = tally.get("nothing accepted", 0) + 1
             continue
         tally[best["verdict"]] = tally.get(best["verdict"], 0) + 1
-        if dry_run:
+        if dry_run or (unconfirmed and best["verdict"] not in ("name", "name+plz")):
             continue
         rel = log[-1]["relation"]
         for i in g.index:
-            impressum.keep_replaced(gdf, i)
+            if not (isinstance(gdf.at[i, "website_source"], str) and gdf.at[i, "website_source"] == "search_hit"):
+                # a rerun does not record its own earlier hit as replaced
+                impressum.keep_replaced(gdf, i)
             gdf.at[i, "website"] = best["url"]
             gdf.at[i, "website_host"] = host_of(best["url"])
             gdf.at[i, "website_kind"] = "group" if rel == "group" else "own"
@@ -424,7 +684,46 @@ def run(data_root: Path, scope: str, source: str = "abwaerme", workers: int = 8,
                 gdf.at[i, "website_relation"] = rel
             if best["imp_url"] and "imp_url" in gdf.columns:
                 gdf.at[i, "imp_url"] = best["imp_url"]
-    print(f"[tophit] names by result {tally}; pages fetched {pages.n}")
+    print(f"[tophit] names by result {tally}; pages fetched {pages.n}, read by route {pages.routes}")
+    # option "no own website expected": the search answered for the name, but with directories and third parties only
+    if "website_absent" not in gdf.columns:
+        gdf["website_absent"] = pd.array([None] * len(gdf), dtype="string")
+    n_abs = 0
+    for name, g, n_res, cands in jobs:
+        if n_res and not cands and not dry_run and not unconfirmed:
+            for i in g.index:
+                if pd.isna(gdf.at[i, "website"]) and not (isinstance(gdf.at[i, "website_absent"], str)
+                                                         and gdf.at[i, "website_absent"] == HAND):
+                    gdf.at[i, "website_absent"] = ABSENT_DIRECTORIES
+                    n_abs += 1
+    gdf.loc[gdf["website"].notna() & gdf["website_absent"].notna(), "website_absent"] = pd.NA
+    print(f"[tophit] rows marked website_absent = {ABSENT_DIRECTORIES}: {n_abs}")
+    if cases is not None:
+        n_case = 0
+        with open(cases, "w") as fh:
+            for name, g, n_res, cands in jobs:
+                best = done.get(name)
+                if not cands or (best and best["verdict"] in ("name", "name+plz")):
+                    continue
+                first = g.iloc[0]
+                words = distinctive(name) + [v for v in (first.get("address_city"), first.get("address_postcode")) if isinstance(v, str)]
+                cl = []
+                for c in cands:
+                    pl = []
+                    for u in traces.get(name, {}).get(c["reg"], [])[:4]:
+                        got = pages.text.get(u)
+                        if got:
+                            pl.append({"url": u, "text": excerpt(got[1], words)})
+                    cl.append({"domain": c["reg"], "best_rank": c["best_rank"], "pages": pl})
+                def val(c):
+                    v = first.get(c)
+                    return v if isinstance(v, str) else None
+                fh.write(json.dumps({"name": name, "street": val("address_street"), "postcode": val("address_postcode"),
+                                     "town": val("address_city"), "sites": len(g),
+                                     "rule_result": {"website": best["url"], "verdict": best["verdict"]} if best else None,
+                                     "search_results": hits_of.get(name, []), "candidates": cl}, ensure_ascii=False) + "\n")
+                n_case += 1
+        print(f"[tophit] {n_case} cases → {cases}")
     if review is not None:
         pd.DataFrame(log).to_csv(review, index=False)
         print(f"[tophit] review list → {review}")

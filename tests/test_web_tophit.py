@@ -22,6 +22,14 @@ def test_mentions_short_name_letter_for_letter():
     assert not tophit.mentions("Ditter Plastic, Haslach", "AC-Ditter GmbH")
 
 
+def test_settle_place_domains_and_imprints_without_postcode():
+    places = {"oberkotzau", "sollstedt"}
+    assert tophit.settle("search_title", "oberkotzau.de", True, places) is None        # a town's site names every local project
+    assert tophit.settle("name+plz", "sollstedt.de", False, places) == "name+plz"
+    assert tophit.settle("name", "parkhotel-sonnenhof.de", False, places) == "site_mention"
+    assert tophit.settle("name", "wusthof.de", True, places) == "name"
+
+
 def test_candidates_drop_frequent_third_parties_and_prefer_the_name_domain():
     res = {"ABB Stotz-Kontakt GmbH Heidelberg": [
         {"url": "https://www.elektronetshop.de/alle-produkte/abb-stotz-kontakt/", "title": "ABB Stotz Kontakt online kaufen", "rank": 1},

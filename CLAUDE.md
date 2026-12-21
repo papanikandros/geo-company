@@ -324,6 +324,69 @@ business emails only (GDPR).
     (69.0 %)**, search hit (site names the company, no imprint proof) 125, group 572,
     not confirmed 209, unchecked 6, dead / other 65, no website 191.
     Backups: `companies_merged_DE_*.pre_archive.parquet`, `*.pre_tophit.parquet`.
+  - **Stage 3h for MaStR too, 2026-12-18/20; pushed to badserver1 2026-12-20.**
+    `web tophit --source mastr --workers 16`: 20 683 names without a usable site, 17 353
+    with cached answers, 8 672 with an own-looking site in the first three places; 65 800
+    pages, 3.5 h. The decisions are kept in `web/tophit_decisions_<scope>_<source>.json`
+    and reused for 3 days (the first run crashed in the write step and lost them). Hand
+    check of 80 decisions: imprint + postcode ≈ 18/20, imprint without postcode only
+    ≈ 13/20 (a hotel "Sonnenhof" for "Sonnenhof GmbH"), title ≈ 15/20 (town sites:
+    `schwalmtal.de` for "Windpark Schwalmtal II"), site mention ≈ 14/20. Hence
+    `tophit.settle`: a domain that is a place name counts only with name + postcode; an
+    imprint without the postcode on a domain that is not the company's name is a
+    `site_mention`, not a verification. `revise` applies the current rules to the rows of
+    earlier runs. After that the samples are ≈ 16/20 (title) and ≈ 15/20 (site mention);
+    remaining misses: generic-word domains (`agrar-energie.com`, `solargemeinschaft.de`),
+    advisers / contractors whose site names the client. These rows are NOT verified.
+    A rerun re-judges its own unverified rows and keeps the path of a company page on a
+    group domain (ABB → `new.abb.com/de/ueber-uns/gesellschaften/abb-stotz-kontakt`).
+    **Numbers 2026-12-20:** MaStR 58 477 names → verified 23 699, search hit 956, group
+    12 099, not confirmed 2 247, dead / other 985, none 18 477; with WZ code 46 816 →
+    **verified 19 372 (41.4 %)**, search hit (not imprint-verified) 764, group 10 285,
+    not confirmed 1 953, dead / other 720, none 13 714. PfA 3 766 names → **verified
+    2 590 (68.8 %)**, search hit 125, group 573, not confirmed 209, unchecked 6, dead /
+    other 65, no website 198. Backups: `*.pre_tophit2.parquet`, `*.pre_tophit3.parquet`.
+  - **PfA round 2026-12-20/21: deep reading, language-model judgement, hand check (NOT on
+    badserver1).** New contract column `website_absent` (`directories_only` = the search
+    answered with directories only; `hand_checked` = a hand check found that no website
+    exists). `web tophit` switches: `--deep` (pages the plain fetch cannot read go through
+    headless Chromium, then the Internet Archive; PfA: 499 + 160 pages, 21 names newly
+    imprint-verified), `--cases FILE` (one JSON line per name without imprint proof: search
+    results + page excerpts, ≈ 14 000 characters each), `--judgement FILE` (applies
+    verdicts on that case file: `website_verified = llm_judged`, `website_source =
+    llm_judge`; only own / group with high or medium confidence whose domain stands in the
+    case's own search results; a confident "none" removes an unverified search hit),
+    `--hand FILE` (`website_verified = hand_checked`, `website_source = hand_check`, or
+    `website_absent = hand_checked`). Trial switch `GEOEXTRACT_TOPHIT_LIMIT`.
+    Judgement: 333 PfA cases in 23 batches of 15, one Opus subagent each (Agent tool, no
+    API key, ≈ 200 000 tokens per batch incl. re-reads, ≈ 4.5 million in total; more than
+    ≈ 12 at once drop connections): 145 own, 115 group, 52 none, 21 low / unclear → 256
+    names written. Where the rules had a site, Opus kept the same domain in 96 of 116 and
+    was right in the 19 differences read by hand (e.g. `ditter-plastic.de`, whose imprint
+    names AC-Ditter GmbH, instead of the parent `aluconcept.com`).
+    Hand check of the 124 names then left (six subagents with live web search; the search
+    tool allows 200 queries per session, which ran out — 56 verdicts rest on a search
+    result, not on a page read): 22 own, 65 group (renamed / bought: Glatfelter → Magnera,
+    Federal-Mogul → Tenneco, Tekfor → AAM, Heubach → Sudarshan …), 3 no website exists,
+    31 names still open (private persons, tiny cooperatives, holdings).
+    `llm_judged` and `hand_checked` are NOT imprint-verified: own line in every report.
+    **Numbers 2026-12-21:** PfA 3 766 names → **verified 2 611 (69.3 %)**, own site by
+    language model 141, own site by hand check 22, search hit 2, group 572 + 108 (language
+    model) + 65 (hand check), not confirmed 206, unchecked 5, dead 1, no website 30, no
+    website exists 3. Excel `data/exports/pfa_rows_without_website_2026-12-21.xlsx`:
+    157 rows / 40 sites / 33 names (was 1 510 / 376 / 281).
+    **Second pass the same day, `web tophit --unconfirmed`:** the rows with a living site
+    the imprint stage could not confirm (`no_impressum`, `plz`, `blocked`, `robots`) or
+    never checked had been left out of the case files; the switch takes exactly those,
+    with the present site as first candidate, and writes only an imprint proof itself.
+    PfA: 227 names, 16 imprint-verified by the deep read, 211 cases to Opus (15 batches,
+    ≈ 2.4 million tokens) → 193 written (135 own, 58 group; 29 are Helios hospitals whose
+    clinic page on `helios-gesundheit.de` replaced the dead `helios-kliniken.de`).
+    **Numbers after it:** PfA 3 766 names → **verified 2 627 (69.8 %)**, own by language
+    model 269, own by hand check 22, search hit 2, group 571 + 161 + 64, not confirmed 14,
+    unchecked 2, dead 1, no website 30, no website exists 3. MaStR deep run
+    (`--source mastr --deep --cases`) started 2026-12-21; Opus for MaStR not yet run.
+    Backups: `*.pre_deep.parquet`, `*.pre_judge.parquet`, `*.pre_hand.parquet`.
   - Run commands with variables through a script file (`export …` lines), never as a
     `VAR=… cmd` prefix. Backups: `companies_merged_DE_*.pre_contact.parquet`,
     `*.pre_serper.parquet`, `web/impressum_cache.pre_contact.parquet`.
