@@ -405,7 +405,7 @@ def targets(gdf: pd.DataFrame, source: str) -> pd.Series:
     v = gdf["website_verified"].astype("string")
     rel = gdf["website_relation"].astype("string").fillna("") if "website_relation" in gdf.columns else ""
     none = gdf["website"].isna()
-    unusable = ~none & v.notna() & ~v.isin(USABLE + ("site_mention", "search_title", JUDGED, HAND)) & (rel != "group")
+    unusable = ~none & v.notna() & ~v.isin(USABLE + ("site_mention", "search_title", JUDGED, HAND, "wikidata_official")) & (rel != "group")
     # what this stage wrote without imprint proof is judged again on a rerun (rules change; nothing else is reset)
     again = (gdf["website_source"].astype("string") == "search_hit") & v.isin(("site_mention", "search_title"))
     return part & gdf["name"].notna() & (none | unusable | again)
@@ -698,7 +698,7 @@ def run(data_root: Path, scope: str, source: str = "abwaerme", workers: int = 8,
         if n_res and not cands and not dry_run and not unconfirmed:
             for i in g.index:
                 if pd.isna(gdf.at[i, "website"]) and not (isinstance(gdf.at[i, "website_absent"], str)
-                                                         and gdf.at[i, "website_absent"] == HAND):
+                                                         and gdf.at[i, "website_absent"] in (HAND, "presumed_private")):
                     gdf.at[i, "website_absent"] = ABSENT_DIRECTORIES
                     n_abs += 1
     gdf.loc[gdf["website"].notna() & gdf["website_absent"].notna(), "website_absent"] = pd.NA

@@ -145,6 +145,14 @@ def build_parser() -> argparse.ArgumentParser:
                                                                      "unchecked site instead of the rows without one")
     p_web_th.add_argument("--hand", default=None, help="apply this JSON list of hand-check results (site, or no_website)")
     _add_common(p_web_th)
+    p_web_st = web_sub.add_parser("settle", help="stage 3i: settled answers for energy-register operators without a "
+                                                 "website (group site by shared seat, official town site, no website expected)")
+    p_web_st.add_argument("--scope", default="bremen", help='state (name/code) or "DE"')
+    p_web_st.add_argument("--source", default="mastr", help="dataset whose rows are treated (default: mastr)")
+    p_web_st.add_argument("--routes", default=None, help="comma-separated subset of seat,public,absent")
+    p_web_st.add_argument("--fetch", action="store_true", help="download the official-website list from Wikidata (about 13 MB)")
+    p_web_st.add_argument("--dry-run", action="store_true", help="plan only, no write")
+    _add_common(p_web_st)
     p_web_cc =web_sub.add_parser("ccindex", help="stage 3c: website candidates from the Common Crawl .de domain list")
     p_web_cc.add_argument("cc_cmd", choices=["build", "match"], help="build the sorted .de index / match companies against it")
     p_web_cc.add_argument("--scope", default="bremen", help='state (name/code) or "DE"')
@@ -319,6 +327,14 @@ def main(argv: list[str] | None = None) -> int:
         web_tophit.run(_paths.data_root(args.data_dir), _config.scope_name(args.scope), source=args.source,
                        workers=args.workers, dry_run=args.dry_run, review=_Path(args.review) if args.review else None,
                        deep=args.deep, cases=_Path(args.cases) if args.cases else None, unconfirmed=args.unconfirmed)
+        return 0
+    if args.command == "web" and args.web_cmd == "settle":
+        from . import config as _config
+        from . import paths as _paths
+        from .web import settle as web_settle
+        web_settle.run(_paths.data_root(args.data_dir), _config.scope_name(args.scope), source=args.source,
+                       routes=tuple(r.strip() for r in args.routes.split(",")) if args.routes else web_settle.ROUTES,
+                       dry_run=args.dry_run, fetch=args.fetch)
         return 0
     if args.command == "web" and args.web_cmd == "ccindex":
         from . import config as _config

@@ -460,6 +460,53 @@ business emails only (GDPR).
     `mastr_cases_wz.jsonl` (4 866), `mastr_trial_cases.jsonl` + `mastr_trial_verdicts.json`
     + `mastr_trial_review.csv`, `mastr_rest_cases.jsonl` (918), `judge_m/` (batches,
     instructions, results). Backups: `*.pre_mastr_deep.parquet`, `*.pre_mastr_judge.parquet`.
+  - **Goal "100 % settled answers" + stage 3i `geoextract web settle` (`web/settle.py`),
+    2026-12-23 (user decision; NOT on badserver1).** 100 % own websites is not reachable
+    (most open MaStR names have none); the target is that every PfA / MaStR name ends with
+    an own site, a group site or an explicit "no website exists". Stage 3i reads the
+    register's operator table (`mastr.db`, `market_actors`: SEAT address, legal form,
+    e-mail — the merged table only has the PLANT address; a first try on the plant address
+    linked solar roofs to the building's owner, e.g. Aldi, Rewe) and has three routes,
+    no search: `seat` (same seat street + number + postcode as operators whose settled
+    sites lie on ONE domain, and that site's cached imprint shows this street + postcode →
+    `website_relation = group`, `website_source = seat_link`), `public` (towns, districts,
+    municipal associations and enterprises: official site from Wikidata, 12.7 MB once with
+    `--fetch` into `web/public_sites.parquet`; a town only with a postcode hit, because
+    town names repeat; `website_verified = wikidata_official`, the body itself `own`, its
+    enterprise `group`), `absent` (`website_absent = presumed_private`: GbR / eGbR / sole
+    trader / e.K. whose only e-mail is a private mailbox, or GbR / eGbR without e-mail,
+    and no row of the name has a site — an ESTIMATE). Idempotent (a run resets its rows).
+    Hand samples (11 Opus subagents with live search, ≈ 1.2 million tokens): 50 seat links
+    → with the imprint proof 19 related / 0 unrelated / 4 undecided, without it 11 of 22
+    unrelated (namesakes on generic domains such as `photovoltaik-gmbh.de`, office
+    buildings); 100 "does a site exist" names → small forms with a private mailbox 56 of
+    60 none (1 group, 2 undecided, 1 not in the rule), partnerships without e-mail 12 of
+    15, project companies with a private mailbox only 9 of 25 (16 undecided) → NOT in the
+    rule. Written: 1 108 names by seat, 90 public bodies (46 own), 4 797 names presumed
+    without a website (5 576 rows).
+    **Numbers 2026-12-23 (settled = verified + weaker own + group + no website):** MaStR
+    58 477 names → **settled 43 231 (73.9 %, was 63.9 %)**: verified 23 761, search hit
+    725, own by language model 479, own by hand check 25, official site 22, group
+    12 098 + 200 + 41 + 1 040 (seat) + 29 (town site), no website exists 14, presumed no
+    website 4 797; open 15 246 (no site 12 299, not confirmed 2 174, dead / other 760,
+    unchecked 13). With WZ code 46 816 → settled 35 121 (75.0 %), verified 19 422
+    (41.5 %), open 11 695. PfA 3 766 names → settled 3 732 (99.1 %), verified 2 627
+    (69.8 %), open 34 (28 no site, 4 not confirmed, 2 unchecked); all 34 are in
+    `data/exports/pfa_rows_without_website_2026-12-23.xlsx` (146 platform rows, 42 sites;
+    script `pfa_excel2.py`). Still open in MaStR by kind: ≈ 7 400 energy project
+    companies, ≈ 4 700 GbR outside the rule, ≈ 3 700 names without a legal form,
+    ≈ 4 300 ordinary companies. Backup `*.pre_settle.parquet`; working files `hand3/`,
+    `settle_*.py`, `status2.py` in `~/.claude/jobs/14a91bc8/tmp/`.
+    **Future todos (user 2026-12-23, each needs a go):** (4) paid Google search (Serper
+    50-dollar pack, 50 000 queries) for the names the free engines never answered — real
+    gain expected only among the ≈ 4 300 ordinary companies; (5) Google Places text search
+    (website field, ≈ 35 dollars per 1 000 requests, 1 000 free): free trial on 1 000
+    ordinary companies, hit rate unverified; (6) commercial company databases (North Data,
+    Implisense, Creditreform or Orbis through the institute), coverage and price
+    unverified, combine with the licence request for company size; (7) language-model
+    judgement of the remaining 3 498 cases of divisions 35 / 01 / 68 (≈ 38 million tokens
+    for ≈ 370 names). The Unternehmensregister has no website field as far as known; it
+    would help only indirectly (status, general partner, seat).
   - **WZ hand-check workbook `handcheck_sample.xlsx` (repository root, untracked),
     2026-12-21:** all 170 companies coded (division, group where clear, information source,
     verdict, corrected division, comment) from the workbook texts plus each company's

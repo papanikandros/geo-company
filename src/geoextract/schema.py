@@ -66,7 +66,9 @@ COMPANY_COLUMNS: dict[str, tuple[str, bool, str]] = {
                                          "taken from the company's own contact domain) — stage 3e, 2026-12-03"),
     "website_absent": ("string", True, "why no website is expected, set only when website is empty: directories_only "
                                        "(the search answers for the name hold directories and third parties only) | "
-                                       "hand_checked (a person looked and found none) — stage 3h, 2026-12-20"),
+                                       "hand_checked (a person looked and found none) — stage 3h, 2026-12-20 | "
+                                       "presumed_private (private partnership or sole trader with a private mailbox "
+                                       "only: an estimate, not a check) — stage 3i, 2026-12-23"),
 }
 
 CONTRACT_ORDER = list(COMPANY_COLUMNS)
