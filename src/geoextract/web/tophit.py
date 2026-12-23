@@ -458,7 +458,8 @@ def apply_judgement(data_root: Path, scope: str, source: str, cases: Path, verdi
                 break
             mine = isinstance(gdf.at[i, "website_source"], str) and gdf.at[i, "website_source"] in ("search_hit", "llm_judge")
             if action == "written":
-                if not mine and gdf.at[i, "website_host"] != host_of(url):
+                old = gdf.at[i, "website_host"]  # missing for a row that never had a site
+                if not mine and isinstance(old, str) and old != host_of(url):
                     impressum.keep_replaced(gdf, i)
                 gdf.at[i, "website"] = url
                 gdf.at[i, "website_host"] = host_of(url)
@@ -488,10 +489,12 @@ def apply_judgement(data_root: Path, scope: str, source: str, cases: Path, verdi
     return gdf
 
 
-def apply_hand(data_root: Path, scope: str, source: str, results: Path, dry_run: bool = False) -> pd.DataFrame:
+def apply_hand(data_root: Path, scope: str, source: str, results: Path, dry_run: bool = False,
+               unconfirmed: bool = False) -> pd.DataFrame:
     """Write a hand check: JSON list of {name, verdict own | group | no_website | unclear, website, note}.
 
-    Only rows of ``source`` without a usable site are touched. own / group →
+    Only rows of ``source`` without a usable site are touched; with ``unconfirmed`` also the rows
+    with a living site the imprint stage could not confirm. own / group →
     ``website_verified = hand_checked``, ``website_source = hand_check`` (not imprint-verified);
     no_website → ``website_absent = hand_checked`` and a dead site is cleared."""
     import geopandas as gpd
@@ -502,6 +505,8 @@ def apply_hand(data_root: Path, scope: str, source: str, results: Path, dry_run:
     if "website_absent" not in gdf.columns:
         gdf["website_absent"] = pd.array([None] * len(gdf), dtype="string")
     todo = targets(gdf, source)
+    if unconfirmed:
+        todo = todo | unconfirmed_targets(gdf, source)
     today = time.strftime("%Y-%m-%d")
     tally: dict[str, int] = {}
     for v in json.loads(Path(results).read_text()):

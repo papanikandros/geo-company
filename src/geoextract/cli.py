@@ -309,7 +309,7 @@ def main(argv: list[str] | None = None) -> int:
         from .web import tophit as web_tophit
         if args.hand:
             web_tophit.apply_hand(_paths.data_root(args.data_dir), _config.scope_name(args.scope), args.source,
-                                  _Path(args.hand), dry_run=args.dry_run)
+                                  _Path(args.hand), dry_run=args.dry_run, unconfirmed=args.unconfirmed)
             return 0
         if args.judgement:
             web_tophit.apply_judgement(_paths.data_root(args.data_dir), _config.scope_name(args.scope), args.source,

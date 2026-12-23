@@ -346,8 +346,8 @@ business emails only (GDPR).
     not confirmed 1 953, dead / other 720, none 13 714. PfA 3 766 names → **verified
     2 590 (68.8 %)**, search hit 125, group 573, not confirmed 209, unchecked 6, dead /
     other 65, no website 198. Backups: `*.pre_tophit2.parquet`, `*.pre_tophit3.parquet`.
-  - **PfA round 2026-12-20/21: deep reading, language-model judgement, hand check (NOT on
-    badserver1).** New contract column `website_absent` (`directories_only` = the search
+  - **PfA round 2026-12-20/21: deep reading, language-model judgement, hand check (on
+    badserver1 since 2026-12-22).** New contract column `website_absent` (`directories_only` = the search
     answered with directories only; `hand_checked` = a hand check found that no website
     exists). `web tophit` switches: `--deep` (pages the plain fetch cannot read go through
     headless Chromium, then the Internet Archive; PfA: 499 + 160 pages, 21 names newly
@@ -387,6 +387,101 @@ business emails only (GDPR).
     unchecked 2, dead 1, no website 30, no website exists 3. MaStR deep run
     (`--source mastr --deep --cases`) started 2026-12-21; Opus for MaStR not yet run.
     Backups: `*.pre_deep.parquet`, `*.pre_judge.parquet`, `*.pre_hand.parquet`.
+  - **MaStR round 2026-12-21/22: deep reading + language-model judgement; pushed to
+    badserver1 2026-12-22** (served version rebuilt with `--no-tiles --force`, 9.7 GB in
+    29 min, API restarted, live rows checked; includes the PfA round of 2026-12-20/21).
+    `web tophit --source mastr --workers 16 --deep --cases`: 20 491 names without a usable
+    site, 8 484 with an own-looking site in the first three places; 68 161 pages (plain
+    58 328, browser 6 240, Internet Archive 925); ≈ 4.5 h of work. A deep / cases run keeps
+    everything in memory and cannot resume: the first start was lost to a restart, the
+    second survived a night of standby. Accepted: imprint 57 names (43 with postcode),
+    site mention 659, title 355; 11 225 rows marked `website_absent = directories_only`.
+    Gain in imprint proof is small: with WZ code 19 372 → 19 422 names.
+    Case file: 8 427 names without imprint proof (≈ 9 400 characters each); with a WZ code
+    6 965; with a WZ code and not an energy project company (`hunt.PROJECT_RE` + legal
+    form) 4 866 — of those 2 564 still carry WZ division 35 (private plant operators), 740
+    division 01 (farms), 344 division 68 (real estate); **1 218 outside those three**.
+    Trial (user go): 300 of the 1 218 drawn at random (seed 20261222), 20 batches of 15,
+    one Opus subagent each (≤ 11 at once), **3.5 million tokens (≈ 11 700 per case)**:
+    125 own + 44 group with high / medium confidence, 110 none, 21 unclear / low →
+    **158 names written (53 %)**, 11 held back (address not in the case's search results),
+    4 unverified search hits removed. 30 written verdicts read: 28 rest on an imprint or a
+    location page naming company + address (evidence read, sites not opened).
+    Fix in `apply_judgement`: a row that never had a site (missing `website_host`) crashed
+    the comparison.
+    **Numbers 2026-12-22:** MaStR 58 477 names → verified 23 761, own by language model
+    176, own by hand check 1, search hit 927, group 12 098 + 60 + 8, not confirmed 2 181,
+    unchecked 13, dead / other 927, none 18 325; with WZ code 46 816 → **verified 19 422
+    (41.5 %)**, own by language model 166, own by hand check 1, search hit (not
+    imprint-verified) 727, group 10 284 + 58 + 6, not confirmed 1 898, unchecked 8, dead /
+    other 668, none 13 578. PfA unchanged (verified 2 627 of 3 766, 69.8 %).
+    **The other 918 cases, same day (user go):** 62 batches, ≈ 11.2 million tokens. Verdicts:
+    own 331 (190 high, 135 medium, 6 low), group 163 (56 / 90 / 17), none 379, unclear 45 →
+    **439 names written (48 %; 302 own, 137 group)**, 32 held back (address not in the
+    case's search results), 68 unclear / low, 15 unverified search hits removed. 30 written
+    verdicts read: most rest on an imprint or a location page; a few on a search snippet
+    or on background knowledge of the group (Premier Inn, Sonac → Darling).
+    **Numbers after it:** MaStR 58 477 names → verified 23 761, own by language model 472,
+    own by hand check 1, search hit 737, group 12 097 + 191 + 8, not confirmed 2 181,
+    unchecked 13, dead / other 862, none 18 154; with WZ code 46 816 → **verified 19 422
+    (41.5 %)**, own by language model 462, own by hand check 1, search hit (not
+    imprint-verified) 537, group 10 283 + 189 + 6, not confirmed 1 898, unchecked 8,
+    dead / other 603, none 13 407. Files: `mastr_rest_verdicts.json`,
+    `mastr_rest_review.csv`, `judge_r/`; backup `*.pre_mastr_judge2.parquet`.
+    **Second hand check + trial on divisions 35 / 01 / 68, 2026-12-22 evening (user go;
+    NOT on badserver1).** Hand check of the 132 held-back / unclear MaStR names and the 45
+    open PfA names (30 without a site, 14 unconfirmed, 1 dead): 11 Opus subagents with
+    live web search and page fetch, ≈ 1.4 million tokens, the search budget held (the
+    earlier guess is fetched first, one search per name). Subagent verdicts MaStR: 24 own,
+    40 group, 19 no website, 49 unclear; PfA: 2 own, 13 group, 9 no website, 21 unclear.
+    Written after a review (town sites, links by register address only, background
+    knowledge, private persons on PfA left open — `hand2_filter.py` names each):
+    MaStR 24 own, 31 group, 15 "no website exists" (small private partnerships, private
+    persons), 62 open; PfA 2 own, 9 group, 2 "no website exists", 32 open. `web tophit
+    --hand` now takes `--unconfirmed` (also rows with a living unconfirmed site; 10 of the
+    11 PfA sites sat there). Trial: 150 of the 3 648 cases drawn at random (seed 20261223;
+    109 / 27 / 14 in divisions 35 / 01 / 68), 10 batches, ≈ 1.65 million tokens: 128 none,
+    7 own, 10 group, 5 unclear → **16 names written (10.7 %)**: division 35 9 of 109,
+    01 3 of 27, 68 4 of 14. The remaining 3 498 would cost ≈ 38 million tokens for ≈ 370
+    names (≈ 100 000 tokens per name, four times the earlier rounds) — not recommended.
+    **Numbers after it:** MaStR 58 477 names → verified 23 761, own by language model 479,
+    own by hand check 25, search hit 725, group 12 098 + 200 + 41, not confirmed 2 179,
+    unchecked 13, dead / other 836, none 18 106, no website exists 14; with WZ code 46 816
+    → **verified 19 422 (41.5 %)**, own by language model 469, own by hand check 25,
+    search hit 525, group 10 284 + 198 + 39, not confirmed 1 896, unchecked 8, dead /
+    other 577, none 13 359, no website exists 14. PfA 3 766 names → **verified 2 627
+    (69.8 %)**, own by language model 269, own by hand check 24, search hit 2, group
+    571 + 161 + 73, not confirmed 4, unchecked 2, no website 28, no website exists 5.
+    Files: `hand2/`, `hand2_mastr_apply.json`, `hand2_pfa_apply.json`, `judge_t/`,
+    `mastr_t35_cases.jsonl`, `mastr_t35_rest_cases.jsonl`, `mastr_t35_review.csv`; backup
+    `*.pre_hand2.parquet`.
+    Open, each needs a go: push of this state to badserver1; the 3 498 remaining cases of
+    divisions 35 / 01 / 68; the 62 MaStR and 32 PfA names the hand check left open. Files in `~/.claude/jobs/14a91bc8/tmp/`: `mastr_cases.jsonl` (all),
+    `mastr_cases_wz.jsonl` (4 866), `mastr_trial_cases.jsonl` + `mastr_trial_verdicts.json`
+    + `mastr_trial_review.csv`, `mastr_rest_cases.jsonl` (918), `judge_m/` (batches,
+    instructions, results). Backups: `*.pre_mastr_deep.parquet`, `*.pre_mastr_judge.parquet`.
+  - **WZ hand-check workbook `handcheck_sample.xlsx` (repository root, untracked),
+    2026-12-21:** all 170 companies coded (division, group where clear, information source,
+    verdict, corrected division, comment) from the workbook texts plus each company's
+    website. MaStR division correct 120 of 170 (71 %), wrong 37, ambiguous 11, cannot
+    decide 2 (random training 67 / 100, random PfA test 40 / 50, targeted at divisions
+    24 / 25 13 / 20). Typical error: metal processors (turned parts, heat treatment,
+    electroplating) labelled division 24 instead of 25; unrelated firms labelled 35.1 or
+    96.9. The user checks the rows by hand; `handcheck_second_coder.xlsx` does not exist.
+    **Extended to 500 companies 2026-12-22** (validation set for a colleague's NACE
+    classifier; no classification on our side): 330 new rows, part `spread`, drawn with
+    seed 2026 from the 15 684 MaStR names with one WZ group and an imprint-verified own
+    website — one company per WZ group of the pool (250 groups, 85 divisions), the rest
+    by the square root of the group size (not a random sample).
+    All 500 coded to the 4-digit WZ 2025 class (`my_class`; 4 rows undecided): 248 classes,
+    174 groups, 74 divisions. The columns `sampling_weight`, `class_confidence` and
+    `my_class_name` were removed again on the user's word. MaStR only goes down to the 3-digit group, so the verdict
+    stays a division comparison. New columns also `website_proof`; new sheet
+    `wz2025_classes` (651 classes); 11 old rows got today's website. Verdicts: all 500
+    correct 323 / wrong 118 / ambiguous 54 / cannot decide 5; part `spread` 203 / 81 /
+    43 / 3 (same group as MaStR in 145 of 330). Working files, texts and results:
+    `~/.claude/jobs/14a91bc8/tmp/hc/` (`handcheck_sample.before_extension.xlsx` = the
+    170-row state).
   - Run commands with variables through a script file (`export …` lines), never as a
     `VAR=… cmd` prefix. Backups: `companies_merged_DE_*.pre_contact.parquet`,
     `*.pre_serper.parquet`, `web/impressum_cache.pre_contact.parquet`.
