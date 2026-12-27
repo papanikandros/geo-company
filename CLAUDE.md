@@ -461,7 +461,9 @@ business emails only (GDPR).
     + `mastr_trial_review.csv`, `mastr_rest_cases.jsonl` (918), `judge_m/` (batches,
     instructions, results). Backups: `*.pre_mastr_deep.parquet`, `*.pre_mastr_judge.parquet`.
   - **Goal "100 % settled answers" + stage 3i `geoextract web settle` (`web/settle.py`),
-    2026-12-23 (user decision; NOT on badserver1).** 100 % own websites is not reachable
+    2026-12-23 (user decision; pushed to badserver1 the same day together with the second
+    hand check: server code pulled to `63bcd6f`, served version rebuilt with `--no-tiles
+    --force`, 9.7 GB in 36 min, API image rebuilt, live rows checked).** 100 % own websites is not reachable
     (most open MaStR names have none); the target is that every PfA / MaStR name ends with
     an own site, a group site or an explicit "no website exists". Stage 3i reads the
     register's operator table (`mastr.db`, `market_actors`: SEAT address, legal form,
@@ -507,6 +509,42 @@ business emails only (GDPR).
     judgement of the remaining 3 498 cases of divisions 35 / 01 / 68 (≈ 38 million tokens
     for ≈ 370 names). The Unternehmensregister has no website field as far as known; it
     would help only indirectly (status, general partner, seat).
+  - **Serper round 2026-12-23/24 (user go after topping up the account; on
+    badserver1).** One paid Google query per open name (name + the operator's SEAT town
+    from `market_actors`, else the plant town): 14 851 queries (14 844 MaStR, 7 PfA; 352
+    names of generic words only and the 45 names already asked were left out), all
+    answered, 13 empty, 23 min at ≈ 10 queries/s, **14 851 credits (≈ 15 dollars); 35 163
+    credits left**. Scripts `serper_plan.py`, `serper_fill.py` (fills
+    `web/search_cache_serper.parquet` directly — `web search run` was NOT used, its reset
+    of earlier `search` rows would have cost free-engine results), `serper_prune.py`
+    (drops the saved top-hit decisions of the asked names, otherwise the 3-day reuse
+    ignores the new answers), `serper_apply.sh`: `web tophit --source mastr` (2 h, 42 545
+    pages), `--source abwaerme`, `--source mastr --unconfirmed` (first time for MaStR:
+    58 names got an imprint proof), then `web settle` again.
+    Result is small: 383 names got a new or better site — imprint-verified 123, title
+    73, site mention 187 (of these 131 as `group`). Read of 60 of them by name and domain
+    only (pages not opened): imprint and title rows look right; **about half of the
+    `site_mention` rows with relation `group` look wrong** (a municipal office, an
+    employer network, `repowermap.org`, a club shop) — weaker than the earlier samples.
+    Fix in `tophit.targets`: a row with `website_absent = hand_checked` is no longer a
+    target (four hand-checked "no website exists" names had received a weak search hit;
+    put back from the backup with `serper_restore_hand.py`).
+    On the user's word the `site_mention` + `group` rows written in THIS round (129
+    names) were taken back to their state before it (`serper_drop_weak.py`; the 396 such
+    rows of earlier rounds stay). A later `web tophit` run would write them again — the
+    rule itself is unchanged.
+    **Numbers 2026-12-24 (after the take-back; pushed to badserver1 the same day, served
+    version rebuilt, API restarted, two live rows checked):** MaStR 58 477 names →
+    **settled 43 474 (74.3 %, was 73.9 %)**, verified 23 878 (was 23 761), search hit 853
+    (was 725), no website exists 14, presumed no website 4 794; open 15 003 (no site
+    12 163, not confirmed 2 122, dead / other 706, unchecked 12). With WZ code 46 816 →
+    settled 35 278 (75.4 %), **verified 19 498 (41.6 %)**, search hit 608, open 11 538.
+    PfA 3 766 names → settled 3 732 (99.1 %), verified 2 627, search hit 2, open 34
+    (28 no site, 4 not confirmed, 2 unchecked).
+    Conclusion: paid Google search finds little the free engines had missed (≈ 4 cents per
+    settled name, but only 2.5 % of the asked names); the open names mostly have no site.
+    Backup `*.pre_serper2.parquet`; files `serper_*` in `~/.claude/jobs/14a91bc8/tmp/`
+    (`serper_new_sites.csv` = the 383 names, before / after).
   - **WZ hand-check workbook `handcheck_sample.xlsx` (repository root, untracked),
     2026-12-21:** all 170 companies coded (division, group where clear, information source,
     verdict, corrected division, comment) from the workbook texts plus each company's
@@ -574,6 +612,50 @@ business emails only (GDPR).
   (full data, never sampled; per-dataset toggle rows, MaStR per-technology toggles, name
   search, pinned cards, website links). ~16–40 MB: too big for SendUserFile, share via
   `python3 -m http.server` + ngrok from `data/previews/` (keep only that file there).
+
+## Next steps saved for later sessions (user 2026-12-23 — each needs its own go)
+
+Websites, goal "100 % settled answers" (state and numbers: stage 3i block above):
+
+1. **Hand check of the open PfA (waste-heat platform) names** listed in
+   `data/exports/pfa_rows_without_website_<date>.xlsx`: record the site, or "no website
+   exists" (`web tophit --hand FILE --unconfirmed`). Thirteen are private persons or names
+   without a legal form — a person has to decide them. Closes PfA.
+2. **Google Places text search, free trial** on 1 000 open ordinary companies (returns a
+   website field; ≈ 35 dollars per 1 000 requests after the 1 000 free ones; hit rate and
+   the price for the website field are unverified). Needs an API (application programming
+   interface) key from the user; nothing is wired into the code yet.
+3. **Paid Google search (Serper)** — run on 2026-12-23, see the block "Serper round" above.
+4. **Settle the ≈ 7 400 energy project companies** (wind / solar / biogas companies of a
+   manager; most have no site of their own). Options: a wider seat link (today it needs the
+   seat street + postcode in the cached imprint of the shared domain), or a label
+   "project company, no own website" like `presumed_private`. Either needs a hand sample
+   first — in the sample of 2026-12-23 only 9 of 25 project companies with a private
+   mailbox could be decided, so a rule on the mailbox alone does NOT work.
+5. **Commercial company databases** through the institute (North Data, Implisense,
+   Creditreform, Orbis), together with the licence request for company size
+   (`company-size-plan.md`); coverage and price unverified.
+6. NOT recommended: language-model judgement of the remaining 3 498 cases of WZ (German
+   industry classification) divisions 35 / 01 / 68 (≈ 38 million tokens for ≈ 370 names).
+
+Other core fields:
+
+7. **Grounds surface coverage** — todo-queue item 9, "Surface coverage as a core field":
+   second donor (buildings, `man_made=works`, plant polygons) before the land-use zone,
+   `grounds_area_source` names the donor kind. Offline, ≈ 1 h for DE, no download. The
+   largest gap in a core field that costs nothing.
+8. **Industry classification (Part C)** waits for the colleague's classifier; our side is
+   the validation workbook `handcheck_sample.xlsx` (500 companies, 4-digit WZ 2025 class),
+   which the user still checks by hand.
+
+Smaller code items:
+
+9. Tests for `tophit.apply_judgement` and for `web tophit --hand --unconfirmed` (none yet).
+10. Make the deep / cases run of `web tophit` resumable (it keeps everything in memory and
+    loses the work on a restart).
+11. The live check of a `wikidata_official` row on badserver1 was inconclusive on
+    2026-12-23 ("Stadt Sarstedt": the rows shown already carried `sarstedt.de` from the
+    extract); pick a row written by stage 3i and look at it on the served map.
 
 ## Todo queue (ordered — user decisions 2026-09-03; this order is authoritative)
 

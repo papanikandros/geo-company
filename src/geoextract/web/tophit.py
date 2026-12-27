@@ -408,7 +408,9 @@ def targets(gdf: pd.DataFrame, source: str) -> pd.Series:
     unusable = ~none & v.notna() & ~v.isin(USABLE + ("site_mention", "search_title", JUDGED, HAND, "wikidata_official")) & (rel != "group")
     # what this stage wrote without imprint proof is judged again on a rerun (rules change; nothing else is reset)
     again = (gdf["website_source"].astype("string") == "search_hit") & v.isin(("site_mention", "search_title"))
-    return part & gdf["name"].notna() & (none | unusable | again)
+    # a hand check that found "no website exists" stands: a search hit must not overwrite it
+    settled = (gdf["website_absent"].astype("string") == HAND).fillna(False) if "website_absent" in gdf.columns else False
+    return part & gdf["name"].notna() & (none | unusable | again) & ~settled
 
 
 def unconfirmed_targets(gdf: pd.DataFrame, source: str) -> pd.Series:
