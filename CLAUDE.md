@@ -607,6 +607,72 @@ business emails only (GDPR).
     **settled 3 628 (99.3 %)**, verified 2 583, open 25; the 110 `unknown` PfA names
     (11 open, 6 of them personal names) are left for the hand check. Backup
     `*.pre_formclass.parquet`.
+  - **Round 2026-12-27 evening: no site gets lost, wider seat link, IED (industrial
+    emissions dataset) run (user go; NOT on badserver1).**
+    RULE (user): a site found for an entity is never dropped again. New contract column
+    `website_candidate` = a site a route found that today's rules do not accept; never
+    shown or counted as the website. `tophit.keep_candidate` is called by `revise`,
+    `apply_judgement` and `apply_hand` before they clear a site; a refused `site_mention`
+    of a run is kept the same way. After EVERY writing run: `guard_lost.py <backup suffix>
+    apply` (compares with the backup, moves lost sites to the candidate column, lists
+    verified sites that were lost or replaced — those are restored by hand from the
+    backup). ≈ 1 000 rows carry a candidate today.
+    - Abbreviation domains (`tophit._abbreviates`): a capital-letter word of 3–5 letters
+      of the name, or the initials of its first words, in the domain → related. Of the
+      342 names the weak-group rule had cleared, 48 names / 61 rows got the site back, the
+      other 294 names are candidates.
+    - `web settle --routes seat_wide` (energy project companies → the manager's site):
+      the operator's seat street + number + postcode is searched in ALL cached imprints;
+      accepted only when exactly one registered domain shows it, the address is that
+      imprint's OWN address and the site is no tax adviser / law firm / auditor / notary;
+      otherwise the domain becomes a candidate. Hand sample of 94 (7 Opus subagents,
+      ≈ 0.8 million tokens): under the guard 28 related / 2 unrelated / 11 undecided,
+      without the own-address condition 15 / 11 / 21. The sample was drawn with a search
+      pattern that missed "number directly before the postcode"; the real run accepted
+      **1 011 names** (dry plan: 143), 490 more as candidates only — a second sample of
+      ≈ 50 on the accepted names is still owed. `website_source = seat_link`, relation
+      `group`; an ESTIMATE like the `seat` route.
+    - `web siblings` reset every row it had ever written but re-planned only the datasets
+      of the run: the IED run cleared 2 306 MaStR / PfA copies (repaired by a run over
+      `mastr,abwaerme,ied`). Now the reset is limited to the run's datasets and skips a
+      copy a later imprint check confirmed with name + postcode. Never run it for one
+      dataset on the old code.
+    - `register forms --sources all` classifies every named row (3 450 378: unknown
+      2 684 462, private 722 636, public 23 960, cooperative 13 940, foreign 4 985).
+    - `web tophit --deep / --cases` writes one line per judged name to
+      `web/tophit_decisions_<…>.progress.jsonl` and continues from it after a restart
+      (unit-tested, no live run yet). Tests: `tests/test_web_tophit_apply.py`.
+    - Map page: the right-hand "Companies" panel can be hidden / shown (`#pv-panel-toggle`,
+      remembered in the browser); the "no dataset selected" hint is gone.
+    - **IED run** (first time; 9 992 rows / 8 558 names, 7 719 rows IED-only): siblings,
+      hunt (66 285 DNS lookups), Serper (5 348 queries name + town, ≈ 5 348 credits,
+      ≈ 29 800 left), `web tophit` (4 743 names, 24 000 pages: imprint 87, title 227,
+      site mention 244), `--unconfirmed` (imprint 49), `contact --shared`, `recheck`
+      (100 rows verified, 573 → group). **Names: verified 2 613 → 3 094 (36.2 %)**,
+      search hit 470, language model / hand check own 44, group 215 → 692, presumed no
+      website 10; **open 5 679 → 4 248** (no website 4 016, not confirmed 123, dead /
+      other 102, unchecked 7). Open by class: private 2 194, unknown 1 983 (farmers'
+      personal names, plant names: "Hähnchenmastanlage Lange", "Holterhus, Bernhard"),
+      public 39, cooperative 31. `web settle` has no route for IED (no operator table).
+      Idea, NOT built, needs a sample + go: person / farm names with IED activity
+      "intensive livestock" → presumed no website.
+    - **Numbers 2026-12-27 evening:** MaStR 58 477 names → **settled 44 332 (75.8 %, was
+      74.1 %)**, verified 23 879, group by shared seat 2 017 (was 1 040), presumed no
+      website 4 677; open 14 145 (no website 11 366, not confirmed 2 120, dead / other
+      646, unchecked 13). Organisations 58 284 → settled 44 179 (75.8 %), open 14 105;
+      with WZ code 46 680 → settled 35 850 (76.8 %), verified 19 441 (41.6 %). PfA 3 766
+      names → settled 3 730 (99.0 %), verified 2 627, open 36.
+    - Excel lists of the entities without a settled answer (one line per table row),
+      script `open_excel.py <parquet> <source> <label>`:
+      `data/exports/{mastr,ied,pfa}_entities_without_website_2026-12-27.xlsx` (20 170
+      rows / 14 145 names; 4 614 / 4 248; 44 / 36), plus the platform-row format
+      `pfa_rows_without_website_2026-12-27.xlsx` (148 rows).
+    - Class "other" (user question): MaStR 150 names, 45 open — clinics, state agencies,
+      universities, utilities together have 6 open names; not worth a stage, hand-check.
+    Backup before the IED stages: `*.pre_ied.parquet`. Scripts in
+    `~/.claude/jobs/14a91bc8/tmp/`: `guard_lost.py`, `candidate_clean.py`, `ied_stage1.sh`,
+    `ied_stage2.sh`, `serper_fill_ied.sh`, `seat_wide_*.py`, `hand4/`, `open_excel.py`,
+    `ied_tophit.csv` (review list).
   - **WZ hand-check workbook `handcheck_sample.xlsx` (repository root, untracked),
     2026-12-21:** all 170 companies coded (division, group where clear, information source,
     verdict, corrected division, comment) from the workbook texts plus each company's

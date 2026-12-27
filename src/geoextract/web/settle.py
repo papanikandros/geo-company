@@ -35,7 +35,7 @@ from .. import config, paths
 from . import contact, impressum
 from .discover import _registered
 
-ROUTES = ("seat", "public", "absent")
+ROUTES = ("seat", "seat_wide", "public", "absent")
 SEAT_SOURCE = "seat_link"
 PUBLIC_SOURCE = "wikidata_official"       # website_source and website_verified
 ABSENT = "presumed_private"               # website_absent
@@ -106,6 +106,53 @@ def plan_seat(ops: pd.DataFrame, site_of: dict[str, str], open_names: set[str], 
         if str(plz).strip() in text and lead in _squash(text):
             out.setdefault(name, reg)
     return out
+
+
+ADVISER_RE = re.compile(r"steuerberat|\bstb\b|-stb|wirtschaftspr|rechtsanw|kanzlei|notar|treuhand|steuer|\btax", re.IGNORECASE)
+_CHAMBER_RE = re.compile(r"steuerberaterkammer|rechtsanwaltskammer|wirtschaftsprüferkammer|notarkammer", re.IGNORECASE)
+
+
+def plan_seat_wide(ops: pd.DataFrame, open_names: set[str], cache: pd.DataFrame) -> tuple[dict[str, str], dict[str, str]]:
+    """Wider seat link (2026-12-27): the operator's seat searched in ALL cached imprints, not only
+    in the sites of other operators. → (accepted, candidates), each name → registered domain.
+
+    Accepted: exactly one registered domain shows street + house number + postcode, that address
+    is the imprint's OWN address (the extractor's street / postcode fields — an imprint also names
+    its hoster, a town hall, a branch), and the site is no tax adviser, law firm, auditor or
+    notary (their office is the registered address of many project companies). Hand sample of 94:
+    28 related / 2 unrelated / 11 undecided under these guards; without the own-address guard
+    15 / 11 / 21. Everything else with exactly one domain is a candidate only.
+    ``cache``: host, reg, text, imp_street, imp_plz, imp_legal_name."""
+    cache = cache[cache["text"].notna() & (cache["text"].str.len() > 40) & ~cache["reg"].isin(HOSTERS)]
+    sq = cache["text"].map(_squash).tolist()
+    regs = cache["reg"].tolist()
+    by_plz: dict[str, list[int]] = {}
+    for k, text in enumerate(cache["text"]):
+        for p in set(re.findall(r"(?<!\d)\d{5}(?!\d)", text)):
+            by_plz.setdefault(p, []).append(k)
+    own_plz = cache["imp_plz"].astype("string").fillna("").tolist()
+    own_street = cache["imp_street"].fillna("").map(_squash).tolist()
+    owner = cache["imp_legal_name"].fillna("").astype(str).tolist()
+    head = cache["text"].str[:3000].tolist()
+    accepted: dict[str, str] = {}
+    candidates: dict[str, str] = {}
+    use = ops[ops["name"].isin(open_names)].drop_duplicates("name")
+    for name, street, number, plz in zip(use["name"], use["street"], use["number"], use["plz"]):
+        if pd.isna(street) or pd.isna(number) or pd.isna(plz):
+            continue
+        s, h, p = _squash(street), str(number).lower().replace(" ", ""), str(plz).strip()
+        if len(s) < 5 or not h:
+            continue
+        pat = re.compile(re.escape(s) + r"\.?" + re.escape(h) + r"(?:(?![0-9])|(?=" + re.escape(p) + "))")   # "…weg 49, 04155 …" squashes to digits in a row
+        hits = [k for k in by_plz.get(p, []) if pat.search(sq[k])]
+        found = {regs[k] for k in hits}
+        if len(found) != 1:
+            continue
+        reg = next(iter(found))
+        own = any(own_plz[k] == p and s[:8] in own_street[k] for k in hits)
+        adviser = any(ADVISER_RE.search(reg) or ADVISER_RE.search(owner[k]) or _CHAMBER_RE.search(head[k]) for k in hits)
+        (accepted if own and not adviser else candidates)[name] = reg
+    return accepted, candidates
 
 
 def _norm(s: object) -> str:
@@ -280,6 +327,15 @@ def run(data_root: Path, scope: str, source: str = "mastr", routes: tuple[str, .
         text = cache[cache["reg"].isin(wanted)].groupby("reg")["text"].agg(" ".join).to_dict()
         for n, reg in plan_seat(ops, site_of, open_names - set(web), text).items():
             web[n] = (url_of.get(reg, f"https://{reg}"), "group", "seat")
+    cand_of: dict[str, str] = {}
+    if "seat_wide" in routes:
+        wide = pd.read_parquet(impressum.cache_parquet(data_root))
+        wide = wide.reindex(columns=["host", "text", "imp_street", "imp_plz", "imp_legal_name"]).dropna(subset=["text"])
+        wide["reg"] = wide["host"].map(lambda h: _registered(contact._bare(h) or ""))
+        acc, cand_of = plan_seat_wide(ops, open_names - set(web), wide)
+        for n, reg in acc.items():
+            web[n] = (f"https://{reg}", "group", "seat_wide")
+        stats["seat_wide, candidate only"] = len(cand_of)
     if "absent" in routes:
         absent = plan_absent(ops, open_names - has_site - set(web), set(config.WEBSITE_MAIL_PROVIDER_HOSTS))
         if "legal_form_class" in gdf.columns:      # owner communities, communities of heirs: no organisation behind the name
@@ -287,7 +343,7 @@ def run(data_root: Path, scope: str, source: str = "mastr", routes: tuple[str, .
             stats["absent, community"] = len((comm & open_names) - has_site - set(web) - absent)
             absent |= (comm & open_names) - has_site - set(web)
 
-    for route in ("public", "seat"):
+    for route in ("public", "seat", "seat_wide"):
         stats[route] = sum(1 for v in web.values() if v[2] == route)
     stats["absent"] = len(absent)
     print(f"[settle] {scope} / {source}: {stats} ({time.time() - t0:.0f} s)")
@@ -308,11 +364,17 @@ def run(data_root: Path, scope: str, source: str = "mastr", routes: tuple[str, .
         gdf.at[i, "website_host"] = host_of(url)
         gdf.at[i, "website_kind"] = "group" if rel == "group" else "own"
         gdf.at[i, "website_relation"] = rel
-        gdf.at[i, "website_source"] = SEAT_SOURCE if route == "seat" else PUBLIC_SOURCE
-        gdf.at[i, "website_verified"] = pd.NA if route == "seat" else PUBLIC_SOURCE
+        gdf.at[i, "website_source"] = SEAT_SOURCE if route.startswith("seat") else PUBLIC_SOURCE
+        gdf.at[i, "website_verified"] = pd.NA if route.startswith("seat") else PUBLIC_SOURCE
         gdf.at[i, "website_verified_at"] = today
         gdf.at[i, "website_absent"] = pd.NA
         n_rows += 1
+    if cand_of:           # one domain shows the seat, but not as its own address or it is an adviser: a candidate, not the website
+        if "website_candidate" not in gdf.columns:
+            gdf["website_candidate"] = pd.array([None] * len(gdf), dtype="string")
+        rows_cand = part & key.isin(set(cand_of)) & gdf["website"].isna() & gdf["website_candidate"].isna()
+        gdf.loc[rows_cand, "website_candidate"] = "https://" + key[rows_cand].map(cand_of)
+        print(f"[settle] kept as website_candidate: {int(rows_cand.sum())} rows")
     rows_absent = part & key.isin(absent) & gdf["website"].isna()
     gdf.loc[rows_absent, "website_absent"] = ABSENT
     print(f"[settle] written: {n_rows} website rows, {int(rows_absent.sum())} rows marked {ABSENT}")
@@ -322,4 +384,4 @@ def run(data_root: Path, scope: str, source: str = "mastr", routes: tuple[str, .
 
 
 __all__ = ["run", "plan_seat", "plan_public", "plan_absent", "match_public", "public_index", "settled", "fetch_public",
-           "load_operators", "ROUTES", "SETTLED_VERDICTS", "ABSENT", "SEAT_SOURCE", "PUBLIC_SOURCE"]
+           "load_operators", "plan_seat_wide", "ROUTES", "SETTLED_VERDICTS", "ABSENT", "SEAT_SOURCE", "PUBLIC_SOURCE"]

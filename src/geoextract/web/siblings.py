@@ -66,18 +66,23 @@ def run(data_root: Path, scope: str, source: str | None = None, dry_run: bool = 
     impressum.ensure_columns(gdf)
     if "website_relation" not in gdf.columns:
         gdf["website_relation"] = pd.array([None] * len(gdf), dtype="string")
-    prev = gdf["website_source"].isin(ROUTES)
-    if prev.any():
-        for c in _WRITE:
-            gdf.loc[prev, c] = pd.NA
-        print(f"[siblings] reset {int(prev.sum())} rows of an earlier run")
-    part = gdf["name"].notna() & gdf["website"].isna()
+    in_part = pd.Series(True, index=gdf.index)
     if source:                                   # one dataset or several, comma-separated
         src = gdf["source"].astype("string")
         in_part = pd.Series(False, index=gdf.index)
         for s in [x.strip() for x in source.split(",") if x.strip()]:
-            in_part |= src.str.contains(s, regex=False).fillna(False)
-        part &= in_part
+            in_part |= src.str.contains(s, regex=False).fillna(False).astype(bool)
+    # only the rows of THIS run's datasets are reset: a run for one dataset must not take away the
+    # copies an earlier run wrote for another (2026-12-27: an ied run cleared 2 306 MaStR / PfA rows)
+    prev = gdf["website_source"].isin(ROUTES) & in_part
+    # a copy that a later imprint check confirmed with name + postcode is the row's own proof (a copy
+    # itself never gets more than "name"): it stays, whatever the donors say today
+    prev &= ~gdf["website_verified"].astype("string").eq("name+plz").fillna(False).astype(bool)
+    if prev.any():
+        for c in _WRITE:
+            gdf.loc[prev, c] = pd.NA
+        print(f"[siblings] reset {int(prev.sum())} rows of an earlier run")
+    part = gdf["name"].notna() & gdf["website"].isna() & in_part
     usable = _usable(gdf)
     key = gdf["name"].astype("string").str.strip().str.lower()
     today = time.strftime("%Y-%m-%d")

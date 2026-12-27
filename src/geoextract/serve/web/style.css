@@ -41,6 +41,16 @@ html, body {margin: 0; height: 100%; font: 12px sans-serif; color: #222; overflo
 #pv-panel {position: fixed; top: 0; right: 0; bottom: 0; width: 340px; z-index: 1000; background: #fff;
   border-left: 1px solid #ccc; box-shadow: -1px 0 4px rgba(0,0,0,.2); font: 12px sans-serif;
   display: flex; flex-direction: column}
+/* hide / show button on the panel's edge; with the panel closed the map and the toolbar use the full width */
+#pv-panel-toggle {position: fixed; top: 50%; right: 340px; transform: translateY(-50%); z-index: 1001; width: 18px; height: 56px;
+  padding: 0; font: 12px sans-serif; cursor: pointer; background: #fff; color: #444; border: 1px solid #ccc; border-right: 0;
+  border-radius: 4px 0 0 4px; box-shadow: -1px 0 4px rgba(0,0,0,.2)}
+#pv-panel-toggle:hover {background: #eef3f9}
+body.panel-closed #pv-panel {display: none}
+body.panel-closed #pv-panel-toggle {right: 0}
+body.panel-closed #map {right: 0}
+body.panel-closed #pv-inview {right: 34px}
+body.panel-closed #pv-toolbar {left: 50%; max-width: 95vw}
 #pv-panel-head {padding: 8px 10px; border-bottom: 1px solid #ddd}
 #pv-panel-head b {font-size: 13px}
 #pv-count {color: #555; margin-left: 6px}
@@ -85,8 +95,6 @@ html, body {margin: 0; height: 100%; font: 12px sans-serif; color: #222; overflo
 #extracts td, #extracts th {border-bottom: 1px solid #eee; padding: 2px 4px; text-align: left}
 #extracts a {color: #1a5fb4}
 .sub {color: #777; font-size: 11px}
-#pv-hint {position: fixed; top: 70px; left: calc(50% - 170px); transform: translateX(-50%); z-index: 900; background: rgba(255,255,255,.95);
-  padding: 8px 14px; border: 1px solid #bbb; border-radius: 4px; box-shadow: 0 1px 4px rgba(0,0,0,.3); font: 13px sans-serif; color: #333; pointer-events: none}
 
 .card details.raw {margin: 2px 0 2px 8px}
 .card details.raw > summary {color: #444; cursor: pointer}

@@ -193,7 +193,6 @@
     }
     function applyFilter() {
       if (!map.getLayer("points")) return;
-      $("pv-hint").hidden = anyLayerOn();
       var vis = visibleExpr(), o = osmWants() || false;
       var hasSel = !!selected;
       map.setFilter("points", vis);
@@ -237,6 +236,16 @@
       var c = $("pv-toolbar").classList.toggle("collapsed");
       $("pv-collapse").textContent = c ? "▸" : "▾";
     };
+    // right panel: hide / show with one button; the map takes the freed width (remembered per browser)
+    function setPanel(closed) {
+      document.body.classList.toggle("panel-closed", closed);
+      $("pv-panel-toggle").textContent = closed ? "◂" : "▸";
+      $("pv-panel-toggle").title = closed ? "show the companies panel" : "hide the companies panel";
+      try { localStorage.setItem("geoextract.panelClosed", closed ? "1" : "0"); } catch (e) { /* private mode */ }
+      map.resize();
+    }
+    $("pv-panel-toggle").onclick = function () { setPanel(!document.body.classList.contains("panel-closed")); };
+    try { if (localStorage.getItem("geoextract.panelClosed") === "1") setPanel(true); } catch (e) { /* private mode */ }
     function updateInView() {
       if (!map.getLayer("points")) return;
       var n = map.queryRenderedFeatures({layers: ["points"]}).length;

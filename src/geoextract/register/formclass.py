@@ -36,7 +36,7 @@ _PUBLIC_FORM = re.compile(r"öffentlichen rechts|eigenbetrieb|körperschaft|anst
 _FOREIGN_FORMS = {"aps", "sarl", "bv", "b.v.", "i/s", "k.s.", "k/s", "a.s.", "ltd.", "ltd", "n.v.", "nv", "s.r.l.", "s.a.", "kb",
                   "s.r.o.", "s.p.a.", "ab", "oy", "as", "a/s", "llp", "llc", "inc.", "plc", "foreign", "sa", "sas", "s.a.s."}
 # name patterns, on the token stream of ``legalform._tokens`` (lowercase, umlauts written out, no punctuation)
-_COMMUNITY = re.compile(r"\bweg\b|wohnungseigentuemer|eigentuemergemeinschaft|erbengemeinschaft|miteigentuemer|"
+_COMMUNITY = re.compile(r"^(bhkw )?weg |wohnungseigentuemer|eigentuemergemeinschaft|erbengemeinschaft|miteigentuemer|"
                         r"bruchteilsgemeinschaft|grundstuecksgemeinschaft|hausgemeinschaft|teileigentuemer")
 _PUBLIC_NAME = re.compile(r"^(stadt|gemeinde|markt|marktgemeinde|landkreis|kreisverwaltung|bezirk|amt|verbandsgemeinde|"
                           r"samtgemeinde|freistaat|bundesrepublik|landeshauptstadt|hansestadt|ortsgemeinde) |"
@@ -124,7 +124,7 @@ def run(data_root: Path, scope: str, sources: tuple[str, ...] = ("mastr", "abwae
     from .. import export, paths
     gdf = gpd.read_parquet(paths.merged_parquet(data_root, scope, "4326"))
     src = gdf["source"].astype("string")
-    part = pd.Series(False, index=gdf.index)
+    part = pd.Series("all" in sources, index=gdf.index)      # "all": every named row of the table
     for s in sources:
         part |= src.str.contains(s, regex=False).fillna(False).astype(bool)
     part &= gdf["name"].notna()

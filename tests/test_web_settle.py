@@ -119,3 +119,20 @@ def test_run_writes_and_is_idempotent(tmp_path, monkeypatch):
         assert pd.isna(out.at["mastr_6", "website"]) and pd.isna(out.at["mastr_6", "website_absent"])
         assert out.at["mastr_1", "website_source"] == "extract"
         assert int(settle.settled(out).sum()) == 5
+
+
+def test_plan_seat_wide_needs_the_imprints_own_address_and_no_adviser():
+    ops = _ops([("Windpark Eins GmbH & Co. KG", "GmbH & Co. KG", "Poetenweg", "49", "04155", "Leipzig", None),
+                ("Solar Zwei GmbH & Co. KG", "GmbH & Co. KG", "Marktplatz", "1", "49762", "Lathen", None),
+                ("Wind Drei UG & Co. KG", "UG", "Ringallee", "5", "20095", "Hamburg", None),
+                ("Bio Vier GmbH", "GmbH", "Dorfstraße", "7", "17291", "Prenzlau", None)])
+    cache = pd.DataFrame([
+        {"host": "planer.de", "reg": "planer.de", "text": "Planer GmbH, Poetenweg 49, 04155 Leipzig, Geschäftsführer Max Muster", "imp_street": "Poetenweg 49", "imp_plz": "04155", "imp_legal_name": "Planer GmbH"},
+        {"host": "lathen.de", "reg": "lathen.de", "text": "Gemeinde Lathen, Erna-de-Vries-Platz 7, 49762 Lathen. Tourist-Info: Marktplatz 1, 49762 Lathen", "imp_street": "Erna-de-Vries-Platz 7", "imp_plz": "49762", "imp_legal_name": "Gemeinde Lathen"},
+        {"host": "kanzlei-ring.de", "reg": "kanzlei-ring.de", "text": "Steuerberater Ring und Partner, Ringallee 5, 20095 Hamburg, Steuerberaterkammer Hamburg", "imp_street": "Ringallee 5", "imp_plz": "20095", "imp_legal_name": "Ring und Partner"},
+        {"host": "a.de", "reg": "a.de", "text": "A GmbH, Dorfstr. 7, 17291 Prenzlau, vertreten durch den Geschäftsführer", "imp_street": "Dorfstr. 7", "imp_plz": "17291", "imp_legal_name": "A GmbH"},
+        {"host": "b.de", "reg": "b.de", "text": "B GmbH, Dorfstraße 7, 17291 Prenzlau, vertreten durch die Geschäftsführerin", "imp_street": "Dorfstraße 7", "imp_plz": "17291", "imp_legal_name": "B GmbH"}])
+    acc, cand = settle.plan_seat_wide(ops, set(ops["name"]), cache)
+    assert acc == {"Windpark Eins GmbH & Co. KG": "planer.de"}
+    # the seat stands in the text but is not the imprint's own address; an adviser; two domains at one address → nothing
+    assert cand == {"Solar Zwei GmbH & Co. KG": "lathen.de", "Wind Drei UG & Co. KG": "kanzlei-ring.de"}

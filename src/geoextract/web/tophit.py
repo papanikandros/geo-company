@@ -368,7 +368,36 @@ def label_related(name: object, host: str, places: set[str]) -> bool:
     from . import contact
     label = _fold(label_of(host))
     toks = [_fold(t) for t in distinctive(name) if len(t) >= 4 and t not in contact.LABEL_GENERIC and t not in places]
-    return any(t in label for t in toks)
+    if any(t in label for t in toks):
+        return True
+    return _abbreviates(name, host, places)
+
+
+_FORM_WORDS = {"gmbh", "mbh", "kg", "ag", "ug", "se", "ohg", "gbr", "egbr", "co", "eg", "ev", "ek", "kgaa", "ggmbh"}
+_SMALL_WORDS = {"und", "an", "and", "der", "die", "das", "des", "für", "fuer", "von", "zu", "zur", "im", "am", "in", "the", "of"}
+
+
+def _abbreviates(name: object, host: str, places: set[str] | frozenset = frozenset()) -> bool:
+    """The domain abbreviates the name (2026-12-27, sites the first version of the rule lost):
+    a capital-letter short word of the name is a part of the domain or its start (``sme-hamlar.de``
+    for "SME Kraftwerke GmbH", ``netwind.net`` for "NET Windenergie GmbH", ``tba-ukt.de`` for
+    "UKT Energie"), or a part of the domain is the initials of the name's first words
+    (``vew-korbach.de`` for "Verbands-Energie-Werk Gesellschaft …"; two initials only next
+    to a whole name word: ``fb-logistics.de`` for "Food an Beverage Logistics Paderborn")."""
+    if not isinstance(name, str) or not isinstance(host, str):
+        return False
+    raw = _registered(host[4:] if host.startswith("www.") else host).split(".")[0].lower()
+    parts = [p for p in raw.split("-") if p]
+    caps = [w.lower() for w in re.findall(r"(?<![A-Za-zÄÖÜäöüß])[A-ZÄÖÜ]{3,5}(?![A-Za-zÄÖÜäöüß])", name) if w.lower() not in _FORM_WORDS and w.lower() not in places]
+    if any(c in parts or raw.startswith(c) for c in caps):
+        return True
+    words = [w.lower() for w in re.split(r"[^A-Za-zÄÖÜäöüß]+", name) if w]
+    words = [w for w in words if w not in _FORM_WORDS and w not in _SMALL_WORDS]
+    ini = "".join(w[0] for w in words)
+    if any(ini[:k] in parts for k in range(len(ini), 2, -1)):
+        return True
+    whole = {_fold(w) for w in words if len(w) >= 4}
+    return len(ini) >= 2 and ini[:2] in parts and any(_fold(p) in whole for p in parts)
 
 
 def settle(verdict: str | None, reg: str, label: bool, places: set[str], name: object = None,
@@ -394,9 +423,23 @@ def settle(verdict: str | None, reg: str, label: bool, places: set[str], name: o
     return verdict
 
 
+def keep_candidate(gdf: pd.DataFrame, i: object) -> None:
+    """Before a row's website is taken away: keep it in ``website_candidate`` (user rule
+    2026-12-27 — a found site is never deleted, it waits there for a check)."""
+    if "website_candidate" not in gdf.columns:
+        gdf["website_candidate"] = pd.array([None] * len(gdf), dtype="string")
+    site = gdf.at[i, "website"]
+    if isinstance(site, str) and not isinstance(gdf.at[i, "website_candidate"], str):
+        gdf.at[i, "website_candidate"] = site
+
+
 def revise(gdf: pd.DataFrame, part: pd.Series, places: set[str]) -> dict[str, int]:
-    """Earlier rows of this stage under today's ``settle`` rules: downgraded or cleared."""
+    """Earlier rows of this stage under today's ``settle`` rules: downgraded, or no longer
+    accepted. A site the rules no longer accept is NOT deleted (user rule 2026-12-27: never
+    drop a site that may be right): it moves to ``website_candidate`` and waits for a check."""
     out: dict[str, int] = {}
+    if "website_candidate" not in gdf.columns:
+        gdf["website_candidate"] = pd.array([None] * len(gdf), dtype="string")
     mine = part & (gdf["website_source"].astype("string") == "search_hit").fillna(False)
     for i in gdf.index[mine]:
         host, v = gdf.at[i, "website_host"], gdf.at[i, "website_verified"]
@@ -409,6 +452,7 @@ def revise(gdf: pd.DataFrame, part: pd.Series, places: set[str]) -> dict[str, in
             continue
         out[f"{v} → {new}"] = out.get(f"{v} → {new}", 0) + 1
         if new is None:
+            keep_candidate(gdf, i)
             for c in ("website", "website_host", "website_kind", "website_source", "website_verified", "website_verified_at",
                       "website_relation", "imp_url"):
                 if c in gdf.columns:
@@ -496,6 +540,7 @@ def apply_judgement(data_root: Path, scope: str, source: str, cases: Path, verdi
                 gdf.at[i, "website_relation"] = verdict
                 n += 1
             elif action == "search hit removed" and mine:
+                keep_candidate(gdf, i)
                 for col in ("website", "website_host", "website_kind", "website_source", "website_verified", "website_relation"):
                     gdf.at[i, col] = pd.NA
                 gdf.at[i, "website_verified_at"] = today
@@ -555,6 +600,7 @@ def apply_hand(data_root: Path, scope: str, source: str, results: Path, dry_run:
                 gdf.at[i, "website_absent"] = pd.NA
             else:
                 impressum.keep_replaced(gdf, i)
+                keep_candidate(gdf, i)
                 for col in ("website", "website_host", "website_kind", "website_source", "website_verified", "website_relation"):
                     gdf.at[i, col] = pd.NA
                 gdf.at[i, "website_absent"] = HAND
@@ -576,6 +622,43 @@ def excerpt(text: str, words: list[str], limit: int = 1800) -> str:
         if pos > 0 and len(out) < limit:
             out += "\n[…]\n" + text[max(500, pos - 250):pos + 350]
     return out[:limit]
+
+
+def _accepted(rec: dict | None) -> bool:
+    """A decision that names a website (a record with ``verdict`` None only carries a refused candidate)."""
+    return bool(rec) and rec.get("verdict") is not None
+
+
+def _case_pages(name: object, g: pd.DataFrame, cands: list[dict], traces: dict, pages: "Pages") -> list[dict]:
+    """Page excerpts of one name's candidate domains for the case file."""
+    first = g.iloc[0]
+    words = distinctive(name) + [v for v in (first.get("address_city"), first.get("address_postcode")) if isinstance(v, str)]
+    out = []
+    for c in cands:
+        pl = []
+        for u in traces.get(name, {}).get(c["reg"], [])[:4]:
+            got = pages.text.get(u)
+            if got:
+                pl.append({"url": u, "text": excerpt(got[1], words)})
+        out.append({"domain": c["reg"], "best_rank": c["best_rank"], "pages": pl})
+    return out
+
+
+def load_progress(path: Path) -> tuple[dict[str, dict | None], dict[str, list]]:
+    """Decisions and page excerpts of an interrupted deep / case-file run; a torn last line is ignored."""
+    done: dict[str, dict | None] = {}
+    case_pages: dict[str, list] = {}
+    for line in path.read_text().split("\n"):
+        if not line.strip():
+            continue
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        done[rec["name"]] = rec.get("best")
+        if rec.get("pages") is not None:
+            case_pages[rec["name"]] = rec["pages"]
+    return done, case_pages
 
 
 def run(data_root: Path, scope: str, source: str = "abwaerme", workers: int = 8, dry_run: bool = False,
@@ -638,7 +721,7 @@ def run(data_root: Path, scope: str, source: str = "abwaerme", workers: int = 8,
         name, g, n_res, cands = job
         plz = g["address_postcode"].dropna().iloc[0] if g["address_postcode"].notna().any() else None
         city = g["address_city"].dropna().iloc[0] if g["address_city"].notna().any() else None
-        best = None
+        best, weak = None, None
         for c in cands:
             try:
                 tr: list[str] = []
@@ -652,43 +735,75 @@ def run(data_root: Path, scope: str, source: str = "abwaerme", workers: int = 8,
             got.update(reg=c["reg"], best_rank=c["best_rank"], n_queries=c["n_queries"], label=c["label"])
             def order(g):
                 return {"name+plz": 0, "name": 1}.get(g["verdict"], 2 if g["label"] else 3)
+            raw = got["verdict"]
             got["verdict"] = settle(got["verdict"], c["reg"], c["label"], places, name, bool(got.get("imp_url")))
             if got["verdict"] is None:
+                if raw == "site_mention" and weak is None:
+                    weak = got["url"]          # a mention the rules refuse: kept as a candidate, not as the website
                 continue
             if best is None or order(got) < order(best):
                 best = got
             if best["verdict"] in ("name+plz", "name"):
                 break
-        return name, best
+        pl = _case_pages(name, g, cands, traces, pages) if cases is not None else None
+        return name, (best if best else ({"verdict": None, "candidate": weak} if weak else None)), pl
 
     # the judging is hours of page fetches: its decisions are kept on disk, a rerun within
     # DECISIONS_DAYS judges only the names not yet decided (a crash in the write step costs nothing)
     keep = data_root / "geoextract" / "web" / f"tophit_decisions_{scope}_{source}{'_unconfirmed' if unconfirmed else ''}.json"
     done: dict[str, dict | None] = {}
+    case_pages: dict[str, list] = {}
     if not deep and cases is None and keep.exists() and time.time() - keep.stat().st_mtime < DECISIONS_DAYS * 86400:
         done = json.loads(keep.read_text())
         print(f"[tophit] {len(done)} decisions of an earlier run reused ({keep.name})")
+    # a deep or case-file run cannot use those decisions (other page routes, page excerpts needed): it keeps its own
+    # progress, one line per judged name with its page excerpts, and continues there after an interruption
+    progress = keep.with_name(keep.stem + ("_deep" if deep else "") + ("_cases" if cases is not None else "") + ".progress.jsonl")
+    resumable = deep or cases is not None
+    if resumable and progress.exists() and time.time() - progress.stat().st_mtime < DECISIONS_DAYS * 86400:
+        done, case_pages = load_progress(progress)
+        print(f"[tophit] {len(done)} names of an interrupted run continued ({progress.name})")
+    elif resumable and progress.exists():
+        progress.unlink()
     todo = [j for j in jobs if j[3] and j[0] not in done]
     t0 = time.time()
-    with cf.ThreadPoolExecutor(workers) as pool:
-        for k, (name, best) in enumerate(pool.map(one, todo), start=1):
-            done[name] = best
-            if k % 50 == 0:
-                print(f"[tophit] {k}/{len(todo)} names judged, {sum(1 for b in done.values() if b)} accepted, {pages.n} pages "
-                      f"({time.time() - t0:.0f} s)")
-            if k % 500 == 0:
-                keep.write_text(json.dumps(done, ensure_ascii=False))
+    fh = open(progress, "a") if resumable else None
+    try:
+        with cf.ThreadPoolExecutor(workers) as pool:
+            for k, (name, best, pl) in enumerate(pool.map(one, todo), start=1):
+                done[name] = best
+                if pl is not None:
+                    case_pages[name] = pl
+                if fh is not None:
+                    fh.write(json.dumps({"name": name, "best": best, "pages": pl}, ensure_ascii=False) + "\n")
+                    fh.flush()
+                if k % 50 == 0:
+                    print(f"[tophit] {k}/{len(todo)} names judged, {sum(1 for b in done.values() if _accepted(b))} accepted, "
+                          f"{pages.n} pages ({time.time() - t0:.0f} s)")
+                if k % 500 == 0:
+                    keep.write_text(json.dumps(done, ensure_ascii=False))
+    finally:
+        if fh is not None:
+            fh.close()
     if todo:
         keep.write_text(json.dumps(done, ensure_ascii=False))
+    if "website_candidate" not in gdf.columns:
+        gdf["website_candidate"] = pd.array([None] * len(gdf), dtype="string")
     today = time.strftime("%Y-%m-%d")
     tally: dict[str, int] = {}
     log = []
     for name, g, n_res, cands in jobs:
         best = done.get(name)
+        weak = best.get("candidate") if best and not _accepted(best) else None
+        best = best if _accepted(best) else None
         if best:
             best = dict(best, verdict=settle(best["verdict"], best["reg"], best["label"], places, name, bool(best.get("imp_url"))))
             if best["verdict"] is None:
-                best = None
+                weak, best = best["url"], None
+        if weak and not dry_run:          # a refused mention is kept for a check, never written as the website
+            for i in g.index:
+                if not isinstance(gdf.at[i, "website_candidate"], str):
+                    gdf.at[i, "website_candidate"] = weak
         log.append({"name": name, "town": g["address_city"].dropna().iloc[0] if g["address_city"].notna().any() else None,
                     "rows": len(g), "cached_queries": n_res, "candidates": ", ".join(c["reg"] for c in cands),
                     "website": best["url"] if best else None, "verdict": best["verdict"] if best else None,
@@ -733,19 +848,11 @@ def run(data_root: Path, scope: str, source: str = "abwaerme", workers: int = 8,
         n_case = 0
         with open(cases, "w") as fh:
             for name, g, n_res, cands in jobs:
-                best = done.get(name)
+                best = done.get(name) if _accepted(done.get(name)) else None
                 if not cands or (best and best["verdict"] in ("name", "name+plz")):
                     continue
                 first = g.iloc[0]
-                words = distinctive(name) + [v for v in (first.get("address_city"), first.get("address_postcode")) if isinstance(v, str)]
-                cl = []
-                for c in cands:
-                    pl = []
-                    for u in traces.get(name, {}).get(c["reg"], [])[:4]:
-                        got = pages.text.get(u)
-                        if got:
-                            pl.append({"url": u, "text": excerpt(got[1], words)})
-                    cl.append({"domain": c["reg"], "best_rank": c["best_rank"], "pages": pl})
+                cl = case_pages.get(name) or [{"domain": c["reg"], "best_rank": c["best_rank"], "pages": []} for c in cands]
                 def val(c):
                     v = first.get(c)
                     return v if isinstance(v, str) else None

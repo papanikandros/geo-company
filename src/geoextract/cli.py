@@ -58,7 +58,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_reg_fc = reg_sub.add_parser("forms", help="legal-form class per row (private / cooperative / public / foreign / "
                                                 "community / other / unknown) from legal form, legal name, name")
     p_reg_fc.add_argument("--scope", default="bremen", help='state (name/code) or "DE"')
-    p_reg_fc.add_argument("--sources", default="mastr,abwaerme", help="datasets whose rows are classified")
+    p_reg_fc.add_argument("--sources", default="mastr,abwaerme", help="datasets whose rows are classified; all = every named row")
     p_reg_fc.add_argument("--dry-run", action="store_true", help="count only, no write")
     _add_common(p_reg_fc)
 
@@ -155,7 +155,7 @@ def build_parser() -> argparse.ArgumentParser:
                                                  "website (group site by shared seat, official town site, no website expected)")
     p_web_st.add_argument("--scope", default="bremen", help='state (name/code) or "DE"')
     p_web_st.add_argument("--source", default="mastr", help="dataset whose rows are treated (default: mastr)")
-    p_web_st.add_argument("--routes", default=None, help="comma-separated subset of seat,public,absent")
+    p_web_st.add_argument("--routes", default=None, help="comma-separated subset of seat,seat_wide,public,absent")
     p_web_st.add_argument("--fetch", action="store_true", help="download the official-website list from Wikidata (about 13 MB)")
     p_web_st.add_argument("--dry-run", action="store_true", help="plan only, no write")
     _add_common(p_web_st)

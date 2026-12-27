@@ -70,6 +70,9 @@ COMPANY_COLUMNS: dict[str, tuple[str, bool, str]] = {
                                        "presumed_private (private partnership or sole trader with a private mailbox "
                                        "only, or an owner community / community of heirs: an estimate, not a check) "
                                        "— stage 3i, 2026-12-23"),
+    "website_candidate": ("string", True, "a site a discovery route found that today's rules do not accept as the website "
+                                          "(a mention on a domain unrelated to the name): kept for a check, never shown or "
+                                          "counted as the website — 2026-12-27"),
     "legal_form_class": ("string", True, "kind of entity behind the name: private (GmbH, AG, KG, GbR, e.V., e.K., sole "
                                          "proprietorship, foundation …) | cooperative (eG) | public (public-law body, town, "
                                          "municipal enterprise) | foreign (ApS, I/S, S.à r.l., B.V. …) | community (owner "
