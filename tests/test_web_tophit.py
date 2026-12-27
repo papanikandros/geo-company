@@ -42,3 +42,13 @@ def test_candidates_drop_frequent_third_parties_and_prefer_the_name_domain():
     assert got[0]["label"] and got[0]["title"]
     assert tophit._keep("ABB Stotz-Kontakt GmbH", got[0], [], "https://new.abb.com/") == \
         "https://new.abb.com/de/ueber-uns/gesellschaften/abb-stotz-kontakt"
+
+
+def test_settle_refuses_a_mere_mention_on_an_unrelated_domain():
+    places = {"kolkwitz", "rastow"}
+    name = "Windpark Raa-Besenbek Nord GmbH & Co. KG"
+    assert tophit.settle("site_mention", "repowermap.org", False, places, name) is None
+    assert tophit.settle("site_mention", "gemeinde-kolkwitz.de", False, places, "AGRAR-Genossenschaft Kolkwitz eG") is None   # only the town is shared
+    assert tophit.settle("site_mention", "nw-kartonagen.de", False, places, "Nord-West Kartonagen GmbH & Co. KG") == "site_mention"
+    assert tophit.settle("site_mention", "repowermap.org", False, places, name, imprint=True) == "site_mention"   # an imprint names the company
+    assert tophit.settle("site_mention", "repowermap.org", False, places) == "site_mention"                       # without the name the rule is off

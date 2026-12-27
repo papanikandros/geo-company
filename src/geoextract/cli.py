@@ -55,6 +55,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_reg_rec = reg_sub.add_parser("reconcile", help="register → map diff: register-only companies, geocoded offline")
     p_reg_rec.add_argument("--scope", default="bremen", help='state (name/code) or "DE"')
     _add_common(p_reg_rec)
+    p_reg_fc = reg_sub.add_parser("forms", help="legal-form class per row (private / cooperative / public / foreign / "
+                                                "community / other / unknown) from legal form, legal name, name")
+    p_reg_fc.add_argument("--scope", default="bremen", help='state (name/code) or "DE"')
+    p_reg_fc.add_argument("--sources", default="mastr,abwaerme", help="datasets whose rows are classified")
+    p_reg_fc.add_argument("--dry-run", action="store_true", help="count only, no write")
+    _add_common(p_reg_fc)
 
     p_raw = sub.add_parser("raw", help="verbatim source records behind the map entities (rawrecords.py)")
     raw_sub = p_raw.add_subparsers(dest="raw_cmd", required=True)
@@ -251,6 +257,13 @@ def main(argv: list[str] | None = None) -> int:
         from .register import reconcile as register_reconcile
         slugs = _config.resolve_states(args.scope if args.scope != "DE" else "all")
         register_reconcile.reconcile(_paths.data_root(args.data_dir), _config.scope_name(args.scope), slugs)
+        return 0
+    if args.command == "register" and args.register_cmd == "forms":
+        from . import config as _config
+        from . import paths as _paths
+        from .register import formclass
+        formclass.run(_paths.data_root(args.data_dir), _config.scope_name(args.scope),
+                      tuple(s.strip() for s in args.sources.split(",") if s.strip()), dry_run=args.dry_run)
         return 0
     if args.command == "wikidata" and args.wd_cmd == "enrich":
         from . import config as _config

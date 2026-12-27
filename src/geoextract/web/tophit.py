@@ -359,19 +359,38 @@ def _keep(name: object, cand: dict, hit_urls: list[str], home: str) -> str:
     return home.rstrip("/")
 
 
-def settle(verdict: str | None, reg: str, label: bool, places: set[str]) -> str | None:
+def label_related(name: object, host: str, places: set[str]) -> bool:
+    """The domain carries a distinctive word of the company's name (≥ 4 letters, no generic
+    word, no place): ``nw-kartonagen.de`` for "Nord-West Kartonagen", ``kieswerke-weiss.de``
+    for "Kaspar Weiß" — but not ``repowermap.org`` for "Windpark Raa-Besenbek",
+    ``gemeinde-kolkwitz.de`` for an agricultural cooperative in Kolkwitz or
+    ``studis-online.de`` for "Hochschule Darmstadt"."""
+    from . import contact
+    label = _fold(label_of(host))
+    toks = [_fold(t) for t in distinctive(name) if len(t) >= 4 and t not in contact.LABEL_GENERIC and t not in places]
+    return any(t in label for t in toks)
+
+
+def settle(verdict: str | None, reg: str, label: bool, places: set[str], name: object = None,
+           imprint: bool = False) -> str | None:
     """Final verdict of an accepted hit (hand check of the energy-register run, 2026-12-20).
     A domain that is a place name (``oberkotzau.de`` for "Haidberg Oberkotzau 3",
     ``schwalmtal.de`` for "Windpark Schwalmtal II") names every local firm and project:
     only an imprint with the company's postcode counts. An imprint WITHOUT the postcode on
     a domain that is not the company's name is no verification (``parkhotel-sonnenhof.de``
-    for "Sonnenhof GmbH", a trade magazine for "… Erneuerbare Energien"): it stays a mention."""
+    for "Sonnenhof GmbH", a trade magazine for "… Erneuerbare Energien"): it stays a mention.
+    A mere mention (no imprint) on a domain that shares no distinctive word with the name is
+    refused (2026-12-27: about half of such "group sites" were third parties — a plant map,
+    a municipal office, an employer network); ``name`` switches that rule on."""
     if verdict is None:
         return None
     if label_of(reg) in places and verdict != "name+plz":
         return None
     if verdict == "name" and not label:
         return "site_mention"
+    if verdict == "site_mention" and not label and not imprint and name is not None \
+            and not label_related(name, reg, places):
+        return None
     return verdict
 
 
@@ -383,7 +402,9 @@ def revise(gdf: pd.DataFrame, part: pd.Series, places: set[str]) -> dict[str, in
         host, v = gdf.at[i, "website_host"], gdf.at[i, "website_verified"]
         if not isinstance(host, str) or not isinstance(v, str):
             continue
-        new = settle(v, _registered(host), label_is_name(gdf.at[i, "name"], host), places)
+        imp = gdf.at[i, "imp_url"] if "imp_url" in gdf.columns else None
+        new = settle(v, _registered(host), label_is_name(gdf.at[i, "name"], host), places, gdf.at[i, "name"],
+                     isinstance(imp, str) and bool(imp))
         if new == v:
             continue
         out[f"{v} → {new}"] = out.get(f"{v} → {new}", 0) + 1
@@ -410,6 +431,9 @@ def targets(gdf: pd.DataFrame, source: str) -> pd.Series:
     again = (gdf["website_source"].astype("string") == "search_hit") & v.isin(("site_mention", "search_title"))
     # a hand check that found "no website exists" stands: a search hit must not overwrite it
     settled = (gdf["website_absent"].astype("string") == HAND).fillna(False) if "website_absent" in gdf.columns else False
+    # an owner community or a community of heirs is no organisation: no search for it
+    if "legal_form_class" in gdf.columns:
+        settled = settled | (gdf["legal_form_class"].astype("string") == "community").fillna(False)
     return part & gdf["name"].notna() & (none | unusable | again) & ~settled
 
 
@@ -628,7 +652,7 @@ def run(data_root: Path, scope: str, source: str = "abwaerme", workers: int = 8,
             got.update(reg=c["reg"], best_rank=c["best_rank"], n_queries=c["n_queries"], label=c["label"])
             def order(g):
                 return {"name+plz": 0, "name": 1}.get(g["verdict"], 2 if g["label"] else 3)
-            got["verdict"] = settle(got["verdict"], c["reg"], c["label"], places)
+            got["verdict"] = settle(got["verdict"], c["reg"], c["label"], places, name, bool(got.get("imp_url")))
             if got["verdict"] is None:
                 continue
             if best is None or order(got) < order(best):
@@ -662,7 +686,7 @@ def run(data_root: Path, scope: str, source: str = "abwaerme", workers: int = 8,
     for name, g, n_res, cands in jobs:
         best = done.get(name)
         if best:
-            best = dict(best, verdict=settle(best["verdict"], best["reg"], best["label"], places))
+            best = dict(best, verdict=settle(best["verdict"], best["reg"], best["label"], places, name, bool(best.get("imp_url"))))
             if best["verdict"] is None:
                 best = None
         log.append({"name": name, "town": g["address_city"].dropna().iloc[0] if g["address_city"].notna().any() else None,

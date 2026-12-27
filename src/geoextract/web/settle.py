@@ -282,6 +282,10 @@ def run(data_root: Path, scope: str, source: str = "mastr", routes: tuple[str, .
             web[n] = (url_of.get(reg, f"https://{reg}"), "group", "seat")
     if "absent" in routes:
         absent = plan_absent(ops, open_names - has_site - set(web), set(config.WEBSITE_MAIL_PROVIDER_HOSTS))
+        if "legal_form_class" in gdf.columns:      # owner communities, communities of heirs: no organisation behind the name
+            comm = set(names[(gdf.loc[names.index, "legal_form_class"] == "community").fillna(False)])
+            stats["absent, community"] = len((comm & open_names) - has_site - set(web) - absent)
+            absent |= (comm & open_names) - has_site - set(web)
 
     for route in ("public", "seat"):
         stats[route] = sum(1 for v in web.values() if v[2] == route)

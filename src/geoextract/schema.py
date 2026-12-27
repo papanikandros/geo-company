@@ -68,7 +68,15 @@ COMPANY_COLUMNS: dict[str, tuple[str, bool, str]] = {
                                        "(the search answers for the name hold directories and third parties only) | "
                                        "hand_checked (a person looked and found none) — stage 3h, 2026-12-20 | "
                                        "presumed_private (private partnership or sole trader with a private mailbox "
-                                       "only: an estimate, not a check) — stage 3i, 2026-12-23"),
+                                       "only, or an owner community / community of heirs: an estimate, not a check) "
+                                       "— stage 3i, 2026-12-23"),
+    "legal_form_class": ("string", True, "kind of entity behind the name: private (GmbH, AG, KG, GbR, e.V., e.K., sole "
+                                         "proprietorship, foundation …) | cooperative (eG) | public (public-law body, town, "
+                                         "municipal enterprise) | foreign (ApS, I/S, S.à r.l., B.V. …) | community (owner "
+                                         "community, heirs: no organisation) | other (register says 'Sonstige') | unknown; "
+                                         "organisations = the first four — 2026-12-27"),
+    "legal_form_class_source": ("string", True, "where the class comes from: legal_form (the row's legal form) | legal_name "
+                                                "(ending of the legal name) | name (ending of the display name)"),
 }
 
 CONTRACT_ORDER = list(COMPANY_COLUMNS)

@@ -545,6 +545,68 @@ business emails only (GDPR).
     settled name, but only 2.5 % of the asked names); the open names mostly have no site.
     Backup `*.pre_serper2.parquet`; files `serper_*` in `~/.claude/jobs/14a91bc8/tmp/`
     (`serper_new_sites.csv` = the 383 names, before / after).
+  - **Rule against weak group sites, 2026-12-27 (user go; NOT on badserver1).**
+    `tophit.settle(..., name, imprint)` + `tophit.label_related`: a mere mention (no
+    imprint) on a domain that is not the company's name is accepted only when the domain
+    carries a distinctive word of the name (≥ 4 letters, not generic, not a place):
+    `nw-kartonagen.de` yes, `repowermap.org` / `gemeinde-kolkwitz.de` no. A mention found
+    on an imprint page (row has `imp_url`) stays. `revise` applies it to the rows of
+    earlier runs, so a later run cannot write them again. Applied without network
+    (`weak_revise.py apply`): of the 396 earlier `site_mention` + `group` rows (298
+    names) 129 rows / 85 names kept, **267 rows / 213 names cleared**. Read of 40 + 40 by
+    name and domain: kept ≈ 35 plausible (doubtful: a shared first name or generic word,
+    `georg-rosenbaum.de` for "Georg Reinke GbR"); cleared ≈ 32 third parties, ≈ 8 real
+    sites lost whose domain is an abbreviation (`bwp-emho.de`, `netwind.net`,
+    `fb-logistics.de`). Then `web settle` again. Test in `tests/test_web_tophit.py`.
+    **Numbers 2026-12-27:** MaStR 58 477 names → **settled 43 342 (74.1 %)**, verified
+    23 878, search hit 647, presumed no website 4 824, no website exists 14; open 15 135
+    (no site 12 295, not confirmed 2 122, dead / other 706, unchecked 12). With WZ code
+    46 816 → settled 35 199 (75.2 %), verified 19 498 (41.6 %), open 11 617. PfA 3 766
+    names → settled 3 730 (99.0 %), verified 2 627, open 36 (30 no site, 4 not confirmed,
+    2 unchecked). Backup `*.pre_weakrule.parquet`.
+  - **Are the searched names organisations? (user question 2026-12-27; scripts
+    `legal_forms.py`, `legal_forms2.py`.)** MaStR publishes operator names only for
+    organisations: all 54 535 names found in `market_actors` have `Personenart` =
+    Organisation; natural persons are not in the table. Legal form by the register field
+    `Rechtsform`, else by the name ending — MaStR 58 477 names: in the user's list (GmbH,
+    UG, AG, KGaA, OHG, KG, GbR, PartG, GmbH & Co. KG, e.V., e.K., Einzelunternehmen,
+    gGmbH, Stiftung, SE) 51 610 (88.3 %); public bodies (Körperschaft / Anstalt des
+    öffentlichen Rechts, Eigenbetrieb) 2 736; cooperatives (eG) 1 068; "Sonstige" 462;
+    foreign or rare forms (ApS, SARL, I/S, k.s.) 178; unknown 2 423 (name from another
+    source — OSM, PfA — not in the operator table and without a form in the name: "Edeka
+    Kollmann", "Großkraftwerk Mannheim"). Only 45 219 names (77.3 %) carry the form IN the
+    name. 1 631 are sole proprietorships, often a person's name. PfA 3 766 names: in the
+    list 3 166 (84.1 %), unknown 504 (plant and clinic names: "Helios Klinikum Erfurt",
+    "EJOT"), public 58, eG 28. No filter by legal form is applied to the search.
+    CORRECTION the same day: that count joined the operator table by name and missed the
+    rows whose display name comes from OpenStreetMap — the contract column `legal_form`
+    already carries the register's form on EVERY MaStR row ("Solarpark Spremberg" is the
+    display name of a GmbH & Co. KG). The numbers of the next block are the valid ones.
+  - **Legal-form class, 2026-12-27 (user go; NOT on badserver1).** New contract columns
+    `legal_form_class` + `legal_form_class_source` (`register/formclass.py`, `geoextract
+    register forms --scope DE --sources mastr,abwaerme`, no network): `private` (the
+    user's list: GmbH, UG, AG, KGaA, SE, OHG, KG, GbR / eGbR, PartG, hybrids, e.V., e.K.,
+    Einzelunternehmen, gGmbH, Stiftung) | `cooperative` (eG) | `public` | `foreign`
+    (ApS, I/S, K/S, S.à r.l., B.V., LLP) | `community` (WEG = owner community of an
+    apartment building, Erbengemeinschaft = community of heirs) | `other` (register says
+    "Sonstige", name tells nothing) | `unknown`. **Organisations (user decision) =
+    private + cooperative + public + foreign.** Source order: the row's `legal_form`,
+    else the ending of the legal name (imprint / commercial register), else the name;
+    a register "Sonstige" is resolved by the name. `web settle` marks open `community`
+    names `presumed_private` (20 names); `tophit.targets` skips them. The planned
+    "plant name, not an entity" label was NOT needed (no MaStR name is `unknown`).
+    Names: MaStR 58 477 → private 54 002, public 2 957, cooperative 1 113, foreign 212,
+    other 144 (persons, state agencies, clinics, "Stille Gesellschaft"), community 49;
+    PfA 3 766 → private 3 548, unknown 110 (clinic / plant / brand / personal names
+    without a form: "Helios Kliniken Schwerin", "EJOT", "Bernd Meier"), public 65,
+    cooperative 29, foreign 11, other 3.
+    **Numbers 2026-12-27, organisations only (`status3.py`):** MaStR 58 284 names →
+    **settled 43 210 (74.1 %)**, verified 23 809, search hit 644, presumed no website
+    4 824; open 15 074 = private 14 365, public 303, cooperative 279, foreign 127. With WZ
+    code 46 680 → settled 35 093 (75.2 %), verified 19 440 (41.6 %). PfA 3 653 names →
+    **settled 3 628 (99.3 %)**, verified 2 583, open 25; the 110 `unknown` PfA names
+    (11 open, 6 of them personal names) are left for the hand check. Backup
+    `*.pre_formclass.parquet`.
   - **WZ hand-check workbook `handcheck_sample.xlsx` (repository root, untracked),
     2026-12-21:** all 170 companies coded (division, group where clear, information source,
     verdict, corrected division, comment) from the workbook texts plus each company's
