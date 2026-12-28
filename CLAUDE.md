@@ -629,8 +629,13 @@ business emails only (GDPR).
       ≈ 0.8 million tokens): under the guard 28 related / 2 unrelated / 11 undecided,
       without the own-address condition 15 / 11 / 21. The sample was drawn with a search
       pattern that missed "number directly before the postcode"; the real run accepted
-      **1 011 names** (dry plan: 143), 490 more as candidates only — a second sample of
-      ≈ 50 on the accepted names is still owed. `website_source = seat_link`, relation
+      **1 011 names** (dry plan: 143), 490 more as candidates only. Second sample
+      2026-12-28, 50 names drawn at random from the 1 011 (4 Opus subagents, ≈ 0.44
+      million tokens; `hand5/merged.csv`): **32 related / 5 unrelated / 13 undecided**
+      (86 % of the decided; several undecided lean unrelated). All 5 unrelated are
+      tenants of a business park, office centre or founders' centre; none shares a name
+      word with the site, while 15 of the 32 related do. A tightening (no name link →
+      candidate unless the site is an energy firm) is proposed, NOT built. `website_source = seat_link`, relation
       `group`; an ESTIMATE like the `seat` route.
     - `web siblings` reset every row it had ever written but re-planned only the datasets
       of the run: the IED run cleared 2 306 MaStR / PfA copies (repaired by a run over
@@ -669,6 +674,29 @@ business emails only (GDPR).
       `pfa_rows_without_website_2026-12-27.xlsx` (148 rows).
     - Class "other" (user question): MaStR 150 names, 45 open — clinics, state agencies,
       universities, utilities together have 6 open names; not worth a stage, hand-check.
+    - **Round 2026-12-28 (user go; NOT on badserver1).** (1) Seat link tightened
+      (`settle._tied`): besides the address, the domain or the site's legal name must carry
+      a distinctive word of the operator's name, or the site is an energy firm by name or
+      imprint text. On both hand samples: kept 44 related / 0 unrelated / 5 undecided,
+      to the candidates 7 / 5 / 16. Accepted names 1 011 → **594**, candidates 907.
+      (2) `web siblings` routes `name_prefix` (name = a company with a verified own site +
+      plant / site suffix: "Fels-Werke GmbH Kalkwerk Gillersheim" → fels.de; needs a
+      separator, a site word or the same postcode; two words without a legal form only
+      with the same postcode — "Jörn Haase - Stückenredder" is not the dentist) 228 rows,
+      and `ied_parent` (IED plant name → the operating company of the raw field
+      `Muttergesellschaft`, joined through `member_ids`: "Deponie Nißma" → awsas.de) 269
+      rows; both `website_relation = group`, not verified; samples of 45 names each read by
+      name and domain, ≈ 2 doubtful. (3) `web siblings` keeps what a row carried when the
+      same domain is planned again (later stages had turned a copy into `group` or
+      verified it; the re-copy had undone that: Novelis, REMONDIS) and sends a copy that
+      is no longer planned to the candidates. (4) Register number / VAT ID match: checked,
+      not built (see the saved todos).
+      **Numbers 2026-12-28:** IED 8 558 names → verified 3 094, group 1 144 (was 692),
+      **open 3 794 (was 4 248)**: no website 3 560. MaStR 58 477 names → settled 44 054
+      (75.3 %; 75.8 % before the tightening), verified 23 879, group by shared seat 1 646,
+      presumed no website 4 761, open 14 423. PfA unchanged (settled 3 730, open 36).
+      Excel lists rewritten with date 2026-12-28. Backup `*.pre_kin.parquet`; scripts
+      `restore_verified.py`, `relation_restore.py`, `kin_apply*.sh`, `hand5/`.
     Backup before the IED stages: `*.pre_ied.parquet`. Scripts in
     `~/.claude/jobs/14a91bc8/tmp/`: `guard_lost.py`, `candidate_clean.py`, `ied_stage1.sh`,
     `ied_stage2.sh`, `serper_fill_ied.sh`, `seat_wide_*.py`, `hand4/`, `open_excel.py`,
@@ -765,6 +793,38 @@ Websites, goal "100 % settled answers" (state and numbers: stage 3i block above)
    (`company-size-plan.md`); coverage and price unverified.
 6. NOT recommended: language-model judgement of the remaining 3 498 cases of WZ (German
    industry classification) divisions 35 / 01 / 68 (≈ 38 million tokens for ≈ 370 names).
+
+More websites and more entities (user 2026-12-28 — saved, each needs its own go):
+
+- **Language-model judgement of the "not confirmed" MaStR names** (≈ 2 100 names with a
+  living site whose imprint could not be read; `web tophit --source mastr --unconfirmed
+  --deep --cases`, then Opus batches). For PfA the same step settled 193 of 211 names.
+  Estimate ≈ 25 million tokens.
+- **Search for the IED operating companies without a site**: ≈ 1 400 open IED plant names
+  have an operating company (raw field `Muttergesellschaft`) that has no verified site in
+  the table; one search per distinct company (≈ 900), then `web siblings` again.
+- **Presumed-no-website rule for IED persons / farms** (≈ 1 980 open names without a legal
+  form; activity "intensive livestock") — needs a hand sample first.
+- **Common Crawl imprint mining**: read the imprints of the 5.02 million `.de` domains of
+  the index (`web/ccindex.py`) in bulk → legal name, address, register number, VAT ID
+  (value-added-tax number) and website in one step. Largest potential for new entities
+  WITH a website; millions of fetches, a project of its own.
+- **Wikidata query**: all German organisations with an official-website entry (P856), not
+  only the items our table already links. Small download, free licence, larger firms.
+- **Foursquare Open Places** (website field; deferred as B4, redundant with Overture).
+- **Member lists of chambers and associations** (VDMA machinery, VCI chemicals, ZVEI
+  electrical, BDEW energy / water, VKU municipal utilities, WV Stahl steel, BV Glas, VDP
+  paper, BVE food, BDE / bvse waste, VDZ cement, GKV plastics, BDG foundries, WSM metal
+  processing …): firm name + website, often town; terms of use differ per list and must be
+  read first. Value: a SECTOR label by membership and a website; no addresses of plants.
+- **Emissions-trading installation list** (DEHSt, ≈ 1 700 installations: operator,
+  activity, verified CO₂ per year) and **GLEIF** (legal-entity identifiers with direct and
+  ultimate parent — already downloaded): no website field; value = emissions per site and
+  the parent of a project company (parent → group site).
+- Checked 2026-12-28 and NOT worth a route: matching the operators' register number and
+  VAT ID against the cached imprints. The imprint stage had found those sites already
+  (≈ 7 000 names each, 96 % the same domain); for open names it leaves 92 (VAT) + 137
+  (register number) hits, the latter mostly number collisions.
 
 Other core fields:
 

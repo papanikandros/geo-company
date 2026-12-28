@@ -60,3 +60,21 @@ def test_same_name_and_group_name(tmp_path, monkeypatch):
     assert pd.isna(out.at["abw_40", "website"])                             # a first name is no brand
     again = siblings.run(tmp_path, "bremen").set_index("id")                 # idempotent
     assert again["website_host"].fillna("").equals(out["website_host"].fillna(""))
+
+
+def test_plan_prefix_wants_a_site_after_the_company_name():
+    by_key = {siblings.normalize_name("Röben Tonbaustoffe GmbH"): "roeben.com", siblings.normalize_name("Green Energy GmbH"): "green.de",
+              siblings.normalize_name("Sailer GmbH"): "sailergmbh.de"}
+    plz_of = {siblings.normalize_name("Sailer GmbH"): {"86150"}}
+    rows = [(1, "Röben Tonbaustoffe GmbH Ziegelei Werk Querenstede", "26160"), (2, "Röben Tonbaustoffe GmbH, Querenstede", "26160"),
+            (3, "Green Energy Bauernsand GmbH & Co. KG", "99999"), (4, "Sailer GbR", "80331"), (5, "Sailer GbR", "86150"),
+            (6, "Green Energy - Stückenredder", "99999")]
+    out = siblings.plan_prefix(rows, by_key, plz_of)
+    assert set(out) == {1, 2, 5}          # a site word, a separator, the same postcode; a longer other name and a namesake stay out
+
+
+def test_plan_parent_takes_the_operating_company_of_an_installation():
+    by_key = {siblings.normalize_name("Abfallwirtschaft Süd AöR"): "awsas.de"}
+    ops = {"ied_1": "Abfallwirtschaft Süd AöR", "ied_2": "Deponie Nord", "ied_3": "Unbekannt GmbH"}
+    rows = [(1, "Deponie Nißma", "ied_1", None), (2, "Deponie Nord", "osm_way/1", "osm_way/1|ied_2"), (3, "Deponie Drei", "ied_3", None)]
+    assert siblings.plan_parent(rows, ops, by_key) == {1: siblings.normalize_name("Abfallwirtschaft Süd AöR")}

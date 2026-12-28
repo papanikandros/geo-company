@@ -112,7 +112,8 @@ ADVISER_RE = re.compile(r"steuerberat|\bstb\b|-stb|wirtschaftspr|rechtsanw|kanzl
 _CHAMBER_RE = re.compile(r"steuerberaterkammer|rechtsanwaltskammer|wirtschaftsprüferkammer|notarkammer", re.IGNORECASE)
 
 
-def plan_seat_wide(ops: pd.DataFrame, open_names: set[str], cache: pd.DataFrame) -> tuple[dict[str, str], dict[str, str]]:
+def plan_seat_wide(ops: pd.DataFrame, open_names: set[str], cache: pd.DataFrame,
+                   places: set[str] | None = None) -> tuple[dict[str, str], dict[str, str]]:
     """Wider seat link (2026-12-27): the operator's seat searched in ALL cached imprints, not only
     in the sites of other operators. → (accepted, candidates), each name → registered domain.
 
@@ -133,7 +134,7 @@ def plan_seat_wide(ops: pd.DataFrame, open_names: set[str], cache: pd.DataFrame)
     own_plz = cache["imp_plz"].astype("string").fillna("").tolist()
     own_street = cache["imp_street"].fillna("").map(_squash).tolist()
     owner = cache["imp_legal_name"].fillna("").astype(str).tolist()
-    head = cache["text"].str[:3000].tolist()
+    head = cache["text"].str[:6000].tolist()
     accepted: dict[str, str] = {}
     candidates: dict[str, str] = {}
     use = ops[ops["name"].isin(open_names)].drop_duplicates("name")
@@ -150,9 +151,34 @@ def plan_seat_wide(ops: pd.DataFrame, open_names: set[str], cache: pd.DataFrame)
             continue
         reg = next(iter(found))
         own = any(own_plz[k] == p and s[:8] in own_street[k] for k in hits)
-        adviser = any(ADVISER_RE.search(reg) or ADVISER_RE.search(owner[k]) or _CHAMBER_RE.search(head[k]) for k in hits)
-        (accepted if own and not adviser else candidates)[name] = reg
+        adviser = any(ADVISER_RE.search(reg) or ADVISER_RE.search(owner[k]) or _CHAMBER_RE.search(head[k][:3000]) for k in hits)
+        ok = own and not adviser
+        if ok and places is not None:              # 2026-12-28: the site must be tied to the operator beyond the address
+            ok = any(_tied(name, reg, owner[k], head[k], places) for k in hits)
+        (accepted if ok else candidates)[name] = reg
     return accepted, candidates
+
+
+ENERGY_RE = re.compile(r"wind|solar|sonne|photovolt|(?<![a-z])pv|energ|biogas|strom|kraftwerk|regenerativ|erneuerbar|watt|power|oeko|öko",
+                       re.IGNORECASE)
+
+
+def _tied(name: str, reg: str, owner: str, text: str, places: set[str]) -> bool:
+    """Beyond the shared address: the domain or the site's legal name carries a distinctive word
+    of the operator's name ("Westhoff Energy" → westflowers.de of Westhoff Vertriebsgesellschaft),
+    or the site is an energy firm by its name or its imprint text (a developer or manager and its
+    project companies). Second hand sample (50 names, 2026-12-28): all 5 unrelated sites were other
+    tenants of a business park or office centre and fail this; on both samples it keeps
+    44 related / 0 unrelated / 5 undecided and sends 7 related / 5 unrelated / 16 undecided to the
+    candidates."""
+    from .tophit import label_related
+    if label_related(name, reg, places):
+        return True
+    if (set(contact.distinctive_tokens(name)) - places) & set(contact.distinctive_tokens(owner)):
+        return True
+    if ENERGY_RE.search(reg.split(".")[0]) or ENERGY_RE.search(owner):
+        return True
+    return len(ENERGY_RE.findall(text[:6000])) >= 3
 
 
 def _norm(s: object) -> str:
@@ -332,7 +358,8 @@ def run(data_root: Path, scope: str, source: str = "mastr", routes: tuple[str, .
         wide = pd.read_parquet(impressum.cache_parquet(data_root))
         wide = wide.reindex(columns=["host", "text", "imp_street", "imp_plz", "imp_legal_name"]).dropna(subset=["text"])
         wide["reg"] = wide["host"].map(lambda h: _registered(contact._bare(h) or ""))
-        acc, cand_of = plan_seat_wide(ops, open_names - set(web), wide)
+        from . import search
+        acc, cand_of = plan_seat_wide(ops, open_names - set(web), wide, places=search.place_keys(gdf, data_root))
         for n, reg in acc.items():
             web[n] = (f"https://{reg}", "group", "seat_wide")
         stats["seat_wide, candidate only"] = len(cand_of)

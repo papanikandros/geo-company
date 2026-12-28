@@ -136,3 +136,20 @@ def test_plan_seat_wide_needs_the_imprints_own_address_and_no_adviser():
     assert acc == {"Windpark Eins GmbH & Co. KG": "planer.de"}
     # the seat stands in the text but is not the imprint's own address; an adviser; two domains at one address → nothing
     assert cand == {"Solar Zwei GmbH & Co. KG": "lathen.de", "Wind Drei UG & Co. KG": "kanzlei-ring.de"}
+
+
+def test_plan_seat_wide_with_places_wants_a_tie_beyond_the_address():
+    ops = _ops([("Alster Solarpark GmbH & Co. KG", "GmbH & Co. KG", "Parkallee", "8", "02625", "Bautzen", None),
+                ("Westhoff Energy GmbH", "GmbH", "Fresenhorst", "24", "46354", "Südlohn", None),
+                ("Krevese 17 GmbH & Co. KG", "GmbH & Co. KG", "Stahltwiete", "21", "22761", "Hamburg", None)])
+    cache = pd.DataFrame([
+        {"host": "gruenderzentrum.de", "reg": "gruenderzentrum.de", "text": "Gründerzentrum Bautzen GmbH, Parkallee 8, 02625 Bautzen. Wir vermieten Büros.",
+         "imp_street": "Parkallee 8", "imp_plz": "02625", "imp_legal_name": "Gründerzentrum Bautzen GmbH"},
+        {"host": "westflowers.de", "reg": "westflowers.de", "text": "Westhoff Vertriebsgesellschaft mbH, Fresenhorst 24, 46354 Südlohn",
+         "imp_street": "Fresenhorst 24", "imp_plz": "46354", "imp_legal_name": "Westhoff Vertriebsgesellschaft mbH"},
+        {"host": "eurowindenergy.com", "reg": "eurowindenergy.com", "text": "Eurowind Energy GmbH, Stahltwiete 21, 22761 Hamburg",
+         "imp_street": "Stahltwiete 21", "imp_plz": "22761", "imp_legal_name": "Eurowind Energy GmbH"}])
+    acc, cand = settle.plan_seat_wide(ops, set(ops["name"]), cache, places={"bautzen", "hamburg"})
+    # family name in the site's legal name; an energy firm and its project company; a tenant of an office centre → candidate
+    assert acc == {"Westhoff Energy GmbH": "westflowers.de", "Krevese 17 GmbH & Co. KG": "eurowindenergy.com"}
+    assert cand == {"Alster Solarpark GmbH & Co. KG": "gruenderzentrum.de"}
