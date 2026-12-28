@@ -826,6 +826,86 @@ More websites and more entities (user 2026-12-28 — saved, each needs its own g
   (≈ 7 000 names each, 96 % the same domain); for open names it leaves 92 (VAT) + 137
   (register number) hits, the latter mostly number collisions.
 
+**Association member lists + emissions trading FETCHED 2026-12-28 (user go; raw files
+only, NOTHING written to the merged table yet — the integration needs its own go).**
+- `data/raw/associations/<key>/members.csv` (+ `pages/`, request log), 20 lists, 12 764
+  rows, ≈ 330 MB fetched, columns `association, member_name, site_name, street, postcode,
+  town, state, country, website, category, membership_type, profile_url, source_url,
+  extra` (no personal contacts): vdma 3 577 (full address), bdew 2 145 (town + state), vci
+  1 703 (postcode + town), bsw 995, bvse 908 (30 material labels), agfw 742, vda 615 (three
+  maker / supplier groups, no address), biogas 437 (65 activity labels), spectaris 376, ik
+  296, milch 174 (per plant, products), guss 162 (materials, processes), papier 113,
+  prok 113, stahl 95 (51 plants with plant type + coordinates), glas 82 (glass type),
+  keramik 78, kalk 77, zement 39, en2x 37. VCI and BDEW exclude their letter pages in
+  robots.txt; read on the user's word that this is cleared. Not usable, as researched:
+  VKU, BDE (no public list), ZVEI, DVGW (names only), umbrella bodies, chambers (IHK: no
+  public nationwide database, paid data without website field; crafts: opt-in only).
+- `data/raw/ets/`: `installations_DE.csv` (Union Registry of the European Commission,
+  snapshot 2026-12-23, CC BY 4.0: 2 774 stationary installations with operator, street,
+  postcode, permit number = DEHSt file number, activity; + 824 maritime, 712 fuel, 222
+  aircraft entries), `emissions_DE.csv` (verified emissions 2005–2025, allocation,
+  surrendered units, 50 950 rows), `dehst_2025.csv` (the DEHSt PDF list, 1 817 rows;
+  parsed with the system's `pdftotext`; no reuse licence stated), `source/SOURCES.md`.
+  NOT in the official files: coordinates, parent company, NACE code; the E-PRTR number
+  is filled on 247 rows only, so it is no join key. euets.info has coordinates + NACE
+  (59 MB, state October 2024) but states no data licence — not downloaded.
+- Match counts (scripts `match_members.py`, `match_ets.py` in the session scratchpad;
+  exact normalised name + postcode / town / same domain, a bare name only when rare):
+  members matched 7 818 of 12 764 rows (4 496 with postcode); where both sides have a
+  site, 6 096 of 7 426 are the same registered domain (82 %); 2 876 member rows would give
+  a site to a table entity without a settled one — but only 91 MaStR, 46 IED and 2 PfA
+  names; 4 946 rows not found by name (2 524 with street + postcode). Emissions trading:
+  of 1 774 installations with emissions in 2023–2025, 1 626 match by postcode + name
+  (IED 1 381 of all matched), 124 only by operator name elsewhere, 24 new.
+
+**Stage `geoextract attach` (`attach.py`, `sources/associations.py`, `sources/ets.py`),
+2026-12-28 evening (user go; DE table written, NOT on badserver1, no served DE build yet).**
+- RULE (user 2026-12-28): every source must be re-downloadable and is refreshed at least
+  once a year. Fetch scripts live in `scripts/fetch_sources/` (`associations/<key>.py`,
+  `associations/refresh.sh <key>`, `ets/fetch_ets.sh`); the catalogue of ALL sources with
+  address, licence, size, date and refresh command is `scripts/fetch_sources/README.md`.
+- `geoextract attach --scope DE [--sources associations,ets] [--dry-run]`: no entity
+  resolution. Match order: name + postcode; name + town or same domain; close name (ratio
+  ≥ 90, or one name contained word by word in the other) or same domain + shared word
+  inside the postcode; a rare bare name (≤ 3 rows) only when one side has no postcode;
+  last, for located records, a close name within 500 m (1 500 m for installations).
+  A record id joins `member_ids`, the source joins `source` — the serve build nests the
+  record automatically (`SERVE_SOURCE_PREFIXES`: `assoc_`, `ets_`). An installation goes to
+  ONE row (industrial-emissions row first), so emissions are never counted twice; a
+  membership goes to every row of the company (≤ 50). Unmatched records with a location
+  (own coordinates, else the offline address index) become new rows with `source` =
+  `associations` / `ets`; a closed installation (no emissions since 2021) is not appended.
+  A member-list website is written only where the row has none (`website_source =
+  associations`, `website_kind = own`, unverified). Idempotent: a run removes what its
+  earlier run wrote (not the `is_industrial` flag it raised). Run both sources together.
+- New public columns (extras, `SERVE_EXTRA_PUBLIC`): `assoc_keys` ("vci+vdma"),
+  `assoc_category`, `assoc_wz_hint` (WZ 2025 division / group suggested by the membership;
+  none for supporting members and for mixed associations — a hint, not a classification),
+  `ets_ids`, `ets_activity`, `ets_group`, `ets_emissions_t` + `ets_emissions_year` (newest
+  reporting year, summed over the row's installations), `ets_nace_rev2` (euets.info, from
+  the carbon-leakage lists — NACE Rev. 2, not WZ 2025). Yearly emissions 2005–2025 per
+  installation: `src_ets/ets_raw_DE.parquet`, shown on the card as verbatim records.
+- euets.info (59 MB, state October 2024, no data licence stated; downloaded on the user's
+  word that the author agrees): gives coordinates for 2 682 and a NACE code for 2 484 of the
+  2 774 installations. Its parent-company and E-PRTR columns hold years, not names — unused.
+- Map page / served build: dataset rows "Associations" (one button per association) and
+  "ETS" (activity groups energy / metals / minerals / chemicals / paper), tile properties
+  `asn` and `ets`, card lines for memberships and emissions. Validated on Bremen (served
+  build without tiles: 236 rows with a membership, 19 with an installation).
+- **DE result:** 4 139 625 → **4 141 262 rows**. Associations: 8 551 of 12 743 records
+  linked to 17 324 rows (by postcode 4 489, town / domain 2 814, close name 977, bare name
+  271, location 16), 1 502 rows appended, 302 websites written on rows that had none
+  (+ 1 378 on the new rows). Emissions trading: 2 240 of 2 774 installations linked to
+  1 611 rows, 135 rows appended; all 264.3 Mt of 2025 sit on rows (energy 178.5, metals
+  42.7, minerals 26.4, chemicals 12.8, paper 3.9). Names with a membership: MaStR 2 900,
+  IED 860, PfA 744; with an installation: IED 680, MaStR 559, PfA 293. 4 301 existing rows
+  became `is_industrial`. Check against the backup: no existing website lost or changed,
+  no imprint verdict changed. Backup `*.pre_attach.parquet` (also for Bremen).
+- Open: served DE build + push (user: later); `web impressum` / `web recheck` for the 1 680
+  new unverified sites; the member lists are not yet in the canonical preview
+  (`scripts/preview_layer.py`); hand sample of the links not done (two samples read by
+  name only).
+
 Other core fields:
 
 7. **Grounds surface coverage** — todo-queue item 9, "Surface coverage as a core field":

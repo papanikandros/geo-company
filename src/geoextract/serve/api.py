@@ -44,6 +44,7 @@ from .. import config
 from ..resolve import normalize_name
 from . import auth
 from .dev import WEB_DIR, _jsonable, latest_version
+from .groups import GROUP_PROP, MULTI_GROUP
 
 MAX_JSON = 50_000
 DEFAULT_JSON = 1_000
@@ -103,7 +104,7 @@ class Store:
             parts.append("(regexp_matches(src, '(^|\\+)osm(\\+|$)') AND coalesce(bt, '∅') IN "
                          + "(" + ", ".join("?" * len(osm["cats"])) + "))")
             params += list(osm["cats"])
-        gprop = {"ied": "ied", "abwaerme": "abw", "overture": "bt", "mastr": "mt"}
+        gprop = GROUP_PROP
         for ds, cfg in (display.get("reg") or {}).items():
             if ds not in gprop or not cfg or not cfg.get("on"):
                 continue
@@ -119,8 +120,8 @@ class Store:
             if groups is not None:
                 if not groups:
                     continue
-                if ds == "mastr":
-                    c.append("(" + " OR ".join("contains(coalesce(mt, ''), ?)" for _ in groups) + ")")
+                if ds in MULTI_GROUP:
+                    c.append("(" + " OR ".join(f"contains(coalesce({MULTI_GROUP[ds]}, ''), ?)" for _ in groups) + ")")
                     params += [f"+{g}+" for g in groups]
                 else:
                     default = "unmapped" if ds == "overture" else "∅"

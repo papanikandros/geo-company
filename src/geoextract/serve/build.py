@@ -100,7 +100,7 @@ def tippecanoe_available() -> bool:
 
 TILE_SOURCE_COLS = ["id", "name", "business_type", "source", "source_count", "is_industrial",
                     "state", "district_ags", "website", "nace_section", "ied_activity",
-                    "abw_heat_mwh_a", "mastr_techs", "grounds_area_source",
+                    "abw_heat_mwh_a", "mastr_techs", "assoc_keys", "ets_group", "grounds_area_source",
                     "register_match", "hr_status", "wd_id", "wd_operator_id", "wd_brand_id", "website_source",
                     "latitude", "longitude"]
 
@@ -134,6 +134,11 @@ def _point_props(r: dict) -> dict:
     t = groups.techs_key(r.get("mastr_techs"))
     if t:
         p["mt"] = t
+    a = groups.assoc_key(r.get("assoc_keys"))
+    if a:
+        p["asn"] = a
+    if r.get("ets_group"):
+        p["ets"] = r["ets_group"]
     if r.get("grounds_area_source") == "own_polygon":
         p["poly"] = 1
     hr = register_class(r.get("register_match"), r.get("hr_status"))
@@ -183,7 +188,7 @@ def _iter_points(con: duckdb.DuckDBPyConnection, merged: Path):
             yield float(r["longitude"]), float(r["latitude"]), _point_props(r)
 
 
-PROPS_COLS = ["id", "name", "bt", "src", "sc", "ind", "st", "ags", "web", "nace", "ied", "abw", "mt", "poly", "hr", "wd"]
+PROPS_COLS = ["id", "name", "bt", "src", "sc", "ind", "st", "ags", "web", "nace", "ied", "abw", "mt", "asn", "ets", "poly", "hr", "wd"]
 
 
 def write_props(con: duckdb.DuckDBPyConnection, merged: Path, out: Path) -> int:
@@ -329,6 +334,12 @@ def _write_tile_features(con: duckdb.DuckDBPyConnection, merged: Path, sites: Pa
     return counts
 
 
+def _assoc_labels() -> dict[str, str]:
+    from ..sources.associations import LABELS
+
+    return dict(LABELS)
+
+
 def build_ui_model(con: duckdb.DuckDBPyConnection, merged: Path, version: str,
                    data_root: Path | None = None, scope: str | None = None) -> dict:
     """ui.json — everything the map page needs to draw the toggle rows with counts and the
@@ -351,7 +362,7 @@ def build_ui_model(con: duckdb.DuckDBPyConnection, merged: Path, version: str,
                  "nSurf": int(((df.get("grounds_area_source") == "own_polygon") & osm_mask).sum())
                  if "grounds_area_source" in df.columns else 0}
     multi = df["source_count"].fillna(1) > 1
-    for key in ("ied", "abwaerme", "overture", "mastr"):
+    for key in ("ied", "abwaerme", "overture", "mastr", "associations", "ets"):
         m = src.str.contains(rf"(?:^|\+){key}(?:\+|$)", regex=True)
         if not m.any():
             continue
@@ -366,6 +377,10 @@ def build_ui_model(con: duckdb.DuckDBPyConnection, merged: Path, version: str,
             grp = cat[m].replace("∅", "unmapped")
         elif key == "mastr" and "mastr_techs" in df.columns:
             grp = df.loc[m, "mastr_techs"].fillna("unknown").astype(str).str.split("+").explode()
+        elif key == "associations" and "assoc_keys" in df.columns:
+            grp = df.loc[m, "assoc_keys"].map(groups.assoc_key).dropna().str.strip("+").str.split("+").explode()
+        elif key == "ets" and "ets_group" in df.columns:
+            grp = df.loc[m, "ets_group"]
         else:
             grp = pd.Series(dtype="string")
         entry["groups"] = {str(k): int(v) for k, v in grp.dropna().value_counts().items()}
@@ -426,7 +441,7 @@ def build_ui_model(con: duckdb.DuckDBPyConnection, merged: Path, version: str,
             "datasets": ds, "register": register, "register_only": register_only, "wikidata": wikidata,
             "labels": groups.DS_LABELS, "grp_order": groups.GRP_ORDER,
             "palette": palette, "match_colours": groups.MATCH_COLOURS,
-            "ied_labels": groups.IED_ACTIVITY_LABELS,
+            "ied_labels": groups.IED_ACTIVITY_LABELS, "assoc_labels": _assoc_labels(),
             "lu_colours": groups.LU_COLOURS, "unit_of": groups.UNIT_OF,
             "states": states, "districts": sorted(districts, key=lambda d: d["name"]),
             "sectors": sectors, "sector_column": config.SERVE_SECTOR_COLUMN}

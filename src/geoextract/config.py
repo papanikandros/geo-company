@@ -554,13 +554,17 @@ SERVE_EXTRA_PUBLIC = ["website_kind", "website_host", "website_listing", "websit
                       "website_verified", "website_verified_at", "website_score",
                       "imp_legal_name", "imp_legal_form", "imp_court", "imp_register_type", "imp_register_no",
                       "imp_registration", "imp_vat_id", "imp_street", "imp_plz", "imp_city", "imp_score", "imp_url",
-                      "member_ids"]                 # debug columns that ARE public (tier 1)
+                      "member_ids",
+                      # association memberships and emissions trading (attach.py, 2026-12-28)
+                      "assoc_keys", "assoc_category", "assoc_wz_hint",
+                      "ets_ids", "ets_activity", "ets_group", "ets_emissions_t", "ets_emissions_year",
+                      "ets_nace_rev2"]              # debug columns that ARE public (tier 1)
 # columns of a raw source record that are merge bookkeeping, not the source's own data
 SERVE_RAW_DROP = {"email", "geometry", "source", "source_count", "confidence_score",
                   "merged_at", "nace_codes", "nace_primary", "nace_section", "nace_confidence",
                   "nace_method", "nace_reasoning", "wz_code", "is_industrial", "dedup_anchor"}
 SERVE_SOURCE_PREFIXES = {"osm": "osm_", "ied": "ied_", "abwaerme": "abw_", "mastr": "mastr_",
-                         "overture": "ovt_"}         # member id prefix → source key
+                         "overture": "ovt_", "associations": "assoc_", "ets": "ets_"}   # member id prefix → source key
 SERVE_SECTOR_COLUMN = "business_type"               # until Part C: nace_section
 SERVE_ROW_GROUP = 100_000
 SERVE_TILE_MINZOOM = 4

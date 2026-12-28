@@ -12,11 +12,15 @@ import re
 
 PALETTE = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b",
            "#e377c2", "#7f7f7f", "#bcbd22", "#17becf"]
-DS_LABELS = {"osm": "OSM", "ied": "IED", "abwaerme": "PfA", "overture": "OVT", "mastr": "MaStR"}
-SRC_SHORT = {"osm": "OSM", "ied": "IED", "abwaerme": "PfA", "overture": "OVT", "mastr": "MaStR"}
+DS_LABELS = {"osm": "OSM", "ied": "IED", "abwaerme": "PfA", "overture": "OVT", "mastr": "MaStR",
+             "associations": "Associations", "ets": "ETS"}
+SRC_SHORT = dict(DS_LABELS)
+# datasets whose group value is a "+a+b+" key (a row can sit in several groups): dataset → tile property
+MULTI_GROUP = {"mastr": "mt", "associations": "asn"}
+GROUP_PROP = {"ied": "ied", "abwaerme": "abw", "overture": "bt", "mastr": "mt", "associations": "asn", "ets": "ets"}
 MATCH_COLOURS = {"matched": "#0d8a72", "only": "#a31515"}
 LU_COLOURS = {"industrial": "#8fa3b8", "commercial": "#c4b454", "retail": "#d09ec2"}
-GRP_ORDER = ["energy", "metals", "minerals", "chemicals", "waste", "livestock", "other",
+GRP_ORDER = ["energy", "metals", "minerals", "chemicals", "paper", "waste", "livestock", "other",
              "< 1 GWh/a", "1–10 GWh/a", "10–100 GWh/a", "> 100 GWh/a",
              "solar", "wind", "biomass", "hydro", "combustion", "geothermal", "nuclear",
              "storage", "gas_production", "gas_storage", "gas_consumption",
@@ -124,6 +128,16 @@ def wz_section(abschnitt: object) -> str | None:
     if _blank(abschnitt):
         return None
     return _WZ_SECTION_RE.sub(r"\1 – \2", str(abschnitt))
+
+
+def assoc_key(keys: object) -> str | None:
+    """"vci+vdma" → "+VCI+VDMA+": the association labels as a delimited key for the tile filter."""
+    if _blank(keys):
+        return None
+    from ..sources.associations import LABELS
+
+    parts = [LABELS.get(k, k) for k in str(keys).split("+") if k]
+    return "+" + "+".join(parts) + "+" if parts else None
 
 
 def techs_key(techs: object) -> str | None:

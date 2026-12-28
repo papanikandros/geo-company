@@ -87,12 +87,13 @@
     var OSM = {on: false, surfOn: true, luOn: true, cats: {}};   // every dataset starts OFF: empty map
     if (DS.osm) Object.keys(DS.osm.cats).forEach(function (c) { OSM.cats[c] = true; });
     var REG = {};
-    ["ied", "abwaerme", "overture", "mastr"].forEach(function (k) {
+    ["ied", "abwaerme", "overture", "mastr", "associations", "ets"].forEach(function (k) {
       if (!DS[k]) return;
       REG[k] = {on: false, match: {matched: true, only: true}, grps: {}};
       Object.keys(DS[k].groups).forEach(function (g) { REG[k].grps[g] = true; });
     });
-    var GPROP = {ied: "ied", abwaerme: "abw", overture: "bt", mastr: "mt"};
+    var GPROP = {ied: "ied", abwaerme: "abw", overture: "bt", mastr: "mt", associations: "asn", ets: "ets"};
+    var MULTI = {mastr: "mt", associations: "asn"};   // group value is a "+a+b+" key: a row can sit in several groups
     var HR_LABELS = {matched_active: "matched · active", matched_dissolved: "matched · dissolved", ambiguous: "ambiguous", none: "no match"};
     var WD_LABELS = {e: "entity item", o: "operator item", b: "brand item", w: "website from Wikidata"};
     var WD = {on: false, matched: true, only: true};   // Wikidata row: matched = dots with an entity/operator item, only = items with coordinates but no map entity
@@ -117,7 +118,7 @@
       var on = Object.keys(R.grps).filter(function (g) { return R.grps[g]; }), all = Object.keys(R.grps);
       if (on.length < all.length) {
         if (!on.length) return null;
-        if (k === "mastr") parts.push(["any"].concat(on.map(function (t) { return ["in", "+" + t + "+", ["coalesce", ["get", "mt"], ""]]; })));
+        if (MULTI[k]) parts.push(["any"].concat(on.map(function (t) { return ["in", "+" + t + "+", ["coalesce", ["get", MULTI[k]], ""]]; })));
         else if (k === "overture") parts.push(["in", ["coalesce", ["get", "bt"], "unmapped"], ["literal", on]]);
         else parts.push(["in", ["coalesce", ["get", GPROP[k]], "∅"], ["literal", on]]);
       }
@@ -359,7 +360,8 @@
         bar.appendChild(orow);
       }
       var TIPS = {ied: "Annex-I activity group filter (from ied_activity, 1:1)", abwaerme: "heat-quantity band filter (from abw_heat_mwh_a)",
-                  overture: "business type filter", mastr: "technology toggle — a site stays visible while ANY of its technologies is enabled (counts: sites having that technology)"};
+                  overture: "business type filter", associations: "industry association whose public member list names the company — a company stays visible while ANY of its associations is enabled",
+                  ets: "EU emissions trading: activity group of the installation (largest emitter of the site)", mastr: "technology toggle — a site stays visible while ANY of its technologies is enabled (counts: sites having that technology)"};
       Object.keys(REG).sort().forEach(function (k) {
         var R = REG[k], D = DS[k], row = addRow(LBL[k] || k);
         masterBtn(row, R, LBL[k] || k);
@@ -492,6 +494,11 @@
         var np = rec.abwaerme.reduce(function (n, a) { return n + (Array.isArray(a.potentials) ? a.potentials.length : 0); }, 0);
         if (np) lines.push("<b>abw_potentials:</b> " + np + " (monthly profile in the raw record)");
       }
+      if (rec.assoc_keys) lines.push("<b>associations:</b> " + esc(String(rec.assoc_keys).split("+").map(function (k) { return LBL_ASSOC[k] || k; }).join(", ")) +
+        (rec.assoc_wz_hint ? " · WZ hint " + esc(String(rec.assoc_wz_hint).split("|").join(" / ")) : ""));
+      if (rec.ets_ids) lines.push("<b>emissions trading:</b> " + esc(rec.ets_activity || "") +
+        (rec.ets_emissions_t != null ? " · " + fmt(rec.ets_emissions_t) + " t CO₂e (" + esc(rec.ets_emissions_year || "") + ")" : "") +
+        (rec.ets_nace_rev2 ? " · NACE Rev. 2 " + esc(rec.ets_nace_rev2) : ""));
       var ovt = first(rec, "overture"); if (ovt && ovt.ovt_confidence != null) lines.push("<b>ovt_confidence:</b> " + fmt(ovt.ovt_confidence));
       var html = lines.join("<br>");
       if (rec.mastr) {
@@ -505,7 +512,8 @@
       }
       return html;
     }
-    var SOURCE_KEYS = ["osm", "ied", "abwaerme", "mastr", "overture"];
+    var SOURCE_KEYS = ["osm", "ied", "abwaerme", "mastr", "overture", "associations", "ets"];
+    var LBL_ASSOC = ui.assoc_labels || {};
     function fieldsHtml(rec, skip) {
       return Object.keys(rec).filter(function (k) {
         return skip.indexOf(k) < 0 && rec[k] !== null && rec[k] !== undefined && rec[k] !== "" && k !== "latitude" && k !== "longitude";

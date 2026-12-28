@@ -68,6 +68,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_raw_build.add_argument("--sources", default="ied,mastr,register", help="comma-separated: ied, mastr, register")
     _add_common(p_raw_build)
 
+    p_att = sub.add_parser("attach", help="attach association member lists and emissions-trading installations "
+                                          "to the merged table (match, link, append, attach.py)")
+    p_att.add_argument("--scope", default="DE", help='state (name/code) or "DE"')
+    p_att.add_argument("--sources", default="associations,ets", help="comma-separated: associations, ets")
+    p_att.add_argument("--dry-run", action="store_true", help="count only, no write")
+    _add_common(p_att)
+
     p_wd = sub.add_parser("wikidata", help="item 6c: enrich the merged table from Wikidata items")
     wd_sub = p_wd.add_subparsers(dest="wd_cmd", required=True)
     p_wd_enrich = wd_sub.add_parser("enrich", help="fetch missing items (SPARQL, cached) and write wd_* columns")
@@ -228,6 +235,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "run":
         from .pipeline import run_all
         return run_all(scope=args.scope, sources=args.sources, data_dir=args.data_dir)
+    if args.command == "attach":
+        from . import attach, config as _config, paths as _paths
+        attach.run(_paths.data_root(args.data_dir), _config.scope_name(args.scope),
+                   tuple(s.strip() for s in args.sources.split(",") if s.strip()), dry_run=args.dry_run)
+        return 0
     if args.command == "raw" and args.raw_cmd == "build":
         from . import paths as _paths, rawrecords
         written = rawrecords.build(_paths.data_root(args.data_dir),
