@@ -73,6 +73,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_att.add_argument("--scope", default="DE", help='state (name/code) or "DE"')
     p_att.add_argument("--sources", default="associations,ets", help="comma-separated: associations, ets")
     p_att.add_argument("--dry-run", action="store_true", help="count only, no write")
+    p_att.add_argument("--verify", action="store_true",
+                       help="instead of attaching: imprint check of the websites the stage wrote (network)")
     _add_common(p_att)
 
     p_wd = sub.add_parser("wikidata", help="item 6c: enrich the merged table from Wikidata items")
@@ -237,6 +239,10 @@ def main(argv: list[str] | None = None) -> int:
         return run_all(scope=args.scope, sources=args.sources, data_dir=args.data_dir)
     if args.command == "attach":
         from . import attach, config as _config, paths as _paths
+        if args.verify:
+            attach.verify(_paths.data_root(args.data_dir), _config.scope_name(args.scope),
+                          tuple(s.strip() for s in args.sources.split(",") if s.strip()))
+            return 0
         attach.run(_paths.data_root(args.data_dir), _config.scope_name(args.scope),
                    tuple(s.strip() for s in args.sources.split(",") if s.strip()), dry_run=args.dry_run)
         return 0

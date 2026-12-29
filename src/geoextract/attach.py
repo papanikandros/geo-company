@@ -457,3 +457,35 @@ def run(data_root: Path, scope: str, sources: tuple[str, ...] = ("associations",
     for p in [*export.write_merged(gdf, data_root, scope), export.write_summary(gdf, data_root, scope, None, {})]:
         print(f"[out] {p}")
     return gdf
+
+
+def verify(data_root: Path, scope: str, sources: tuple[str, ...] = ("associations",), workers: int = 8):
+    """Imprint check for the websites this stage wrote (network: one imprint fetch per new
+    host, through the shared imprint cache). Only those rows get a verdict — the general
+    imprint stage would re-judge every row and undo what later stages found. A site that is
+    not confirmed stays, with its verdict (``mismatch``, ``no_impressum`` …)."""
+    import time
+
+    import geopandas as gpd
+
+    from . import export, paths
+    from .web import impressum
+
+    gdf = gpd.read_parquet(paths.merged_parquet(data_root, scope, "4326"))
+    part = gdf["website_source"].isin(list(sources)) & gdf["website_host"].notna() & gdf["name"].notna()
+    hosts = sorted(set(gdf.loc[part, "website_host"].astype(str)))
+    print(f"[attach] imprint check: {int(part.sum())} rows, {len(hosts)} hosts")
+    recs = impressum.fetch_hosts(data_root, hosts, workers, tag="attach")
+    impressum.ensure_columns(gdf)
+    today, counts = time.strftime("%Y-%m-%d"), {}
+    for i in gdf.index[part]:
+        rec = recs.get(str(gdf.at[i, "website_host"]))
+        if rec is None:
+            continue
+        v = impressum.verdict(rec, gdf.at[i, "name"], gdf.at[i, "address_postcode"])
+        counts[v] = counts.get(v, 0) + 1
+        impressum.write_row(gdf, i, rec, v, today)
+    print(f"[attach] imprint verdicts {counts}")
+    for p in [*export.write_merged(gdf, data_root, scope), export.write_summary(gdf, data_root, scope, None, {})]:
+        print(f"[out] {p}")
+    return gdf

@@ -901,10 +901,23 @@ only, NOTHING written to the merged table yet — the integration needs its own 
   IED 860, PfA 744; with an installation: IED 680, MaStR 559, PfA 293. 4 301 existing rows
   became `is_industrial`. Check against the backup: no existing website lost or changed,
   no imprint verdict changed. Backup `*.pre_attach.parquet` (also for Bremen).
-- Open: served DE build + push (user: later); `web impressum` / `web recheck` for the 1 680
-  new unverified sites; the member lists are not yet in the canonical preview
-  (`scripts/preview_layer.py`); hand sample of the links not done (two samples read by
-  name only).
+- **Imprint check of the member-list sites, 2026-12-29:** `geoextract attach --scope DE
+  --verify` (`attach.verify`) judges ONLY the rows with `website_source = associations`
+  through the shared imprint cache — never run plain `web impressum` for this, it
+  re-judges every own-website row. 1 661 rows / 1 565 hosts (1 217 fetched, 11 min):
+  **verified 1 070** (name + postcode 830, name 240), mismatch 107, no imprint 133, wrong
+  postcode 61, forwards elsewhere 73, blocked / robots 110, dead / parked / error 107.
+  Unconfirmed sites stay with their verdict.
+- Fetch scripts of the older sources moved into the repository the same day:
+  `scripts/fetch_sources/mastr/` (segmented export fetch, parse, storage re-parse, README),
+  `registers/fetch_handelsregister_2022.sh`, `fetch_static_files.sh` (register dump 2019,
+  GLEIF, Common Crawl, WZ key, sEEnergies, VG5000 — three addresses were not written down
+  at download time and are marked "check first"). None of them was run again.
+  Missing for a yearly refresh of OSM / MaStR: a carry-over step that moves the website
+  results (verdicts, hand checks, group links, candidates) to the rebuilt table.
+- Open: `web recheck` for the unconfirmed member-list sites; the member lists are not yet
+  in the canonical preview (`scripts/preview_layer.py`); hand sample of the links not done
+  (two samples read by name only).
 
 Other core fields:
 

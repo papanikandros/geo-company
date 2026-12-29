@@ -27,6 +27,23 @@ Raw files live in `data/raw/` (not in git). "Fetched" is the date of the copy in
 | **DEHSt installation list** (German emissions trading authority) | `data/raw/ets/source/dehst_anlagenliste_2025.pdf` | `ets/fetch_ets.sh` | no reuse licence stated | 7.5 MB | 2026-12-28 | new list each summer (change the year) |
 | **euets.info** (research extraction of the registry: coordinates, NACE Rev. 2) | `data/raw/ets/source/euets_info/eutl_2024_202410.zip` | `ets/fetch_ets.sh`; editions listed on euets.info | no data licence stated — used on the owner's word that the author agrees | 59 MB | 2026-12-28 (state October 2024) | when a new edition appears |
 
+Where the fetch step of each source lives:
+
+| Source | Fetch step |
+|---|---|
+| OpenStreetMap, IED, PfA, Overture | address constants in `src/geoextract/config.py`, fetched by the pipeline (`geoextract run`, `download.py`) |
+| MaStR | `mastr/README.md` (`fetch_export_segmented.sh`, `parse_export.py`, `parse_storage_units.py`) |
+| Handelsregister 2022 | `registers/fetch_handelsregister_2022.sh` (run inside `data/raw/handelsregister/`) |
+| Handelsregister 2019, GLEIF, Common Crawl, WZ key, sEEnergies, VG5000 | `fetch_static_files.sh <name>` — three addresses there were not written down at download time and are marked as to be checked |
+| Wikidata | `geoextract wikidata enrich`, `geoextract web settle --fetch` |
+| Association member lists | `associations/refresh.sh <key>` |
+| Emissions trading, DEHSt list, euets.info | `ets/fetch_ets.sh` |
+
+A refresh of OpenStreetMap or MaStR rebuilds the merged table. The website results on the
+present table (verdicts, hand checks, group links, candidates) must be carried over to the
+new one by entity id and name — that carry-over step is NOT built yet; build it before the
+first yearly refresh.
+
 Paid / metered services (no bulk file): Serper (Google results, key `SERPER_API_KEY`,
 cache `geoextract/web/search_cache_serper.parquet`), the free search engines behind SearXNG
 (`search_cache.parquet`), the imprint cache `geoextract/web/impressum_cache.parquet`.

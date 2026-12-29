@@ -145,3 +145,24 @@ def test_ets_summary_sums_the_newest_year_and_names_the_largest_emitter():
     s = ets.summarise(recs)
     assert s["ets_ids"] == "1|2" and s["ets_emissions_t"] == 100.0 and s["ets_group"] == "minerals"
     assert s["ets_nace_rev2"] == "23.51|35.11"
+
+
+def test_verify_judges_only_the_sites_the_stage_wrote(tmp_path, monkeypatch):
+    from geoextract import export
+    from geoextract.web import impressum
+
+    gdf = _table()
+    gdf.loc[0, ["website", "website_host", "website_source", "website_kind"]] = ["https://muster.de", "muster.de", "associations", "own"]
+    gdf.loc[2, ["website_host", "website_source", "website_verified"]] = ["sw-beispiel.de", "osm", "name+plz"]
+    export.write_merged(gdf, tmp_path, "t")
+    asked = []
+
+    def fake(root, hosts, workers=8, tag=""):
+        asked.extend(hosts)
+        return {h: {"host": h, "status": "dead"} for h in hosts}
+
+    monkeypatch.setattr(impressum, "fetch_hosts", fake)
+    out = attach.verify(tmp_path, "t").set_index("id")
+    assert asked == ["muster.de"]
+    assert out.loc["osm_node/1", "website_verified"] == "dead" and out.loc["osm_node/1", "website"] == "https://muster.de"
+    assert out.loc["mastr_A", "website_verified"] == "name+plz"      # a site of another stage is not touched
