@@ -965,6 +965,39 @@ only, NOTHING written to the merged table yet — the integration needs its own 
   (41.8 %). IED 8 558 names → settled 4 955 (57.9 %), verified 3 106, group 1 250 (was
   1 144), open 3 603 (was 3 794). PfA 3 766 names → settled 3 731, verified 2 627, open 35.
   Backups: `*.pre_recheck_assoc`, `*.pre_mastr_unconf`, `*.pre_ops`, `*.pre_unconf_judge`.
+- **Hand checks and hand samples the same day (user go; Opus subagents that open the
+  pages; folders `h6m`, `h6p`, `h6v`, `h6i`, `h6l`, `h6r` in the job folder; served
+  version rebuilt BEFORE these, upload to badserver1 failed on name resolution).**
+  - Sample of 50 judged MaStR names: 28 right, 2 right with the other relation, 3 wrong,
+    17 undecided (site refused the fetch) → 91 % of the decided. Sample of 50 operator
+    sites: 26 right, 12 are the parent's site (fine for a group link), 3 wrong, 9
+    undecided; the 3 wrong ones (`sontheimer.org`, `gefluegelhof-schubert.com`,
+    `bdsav.de`) were taken out of `ied_operator_sites.parquet`.
+  - Sample of 100 association / emissions-trading links: 95 same, 2 same group,
+    0 different, 3 undecided (installation at another address of the same operator).
+  - Sample of 100 open IED names without a legal form: persons 42 of 43 no website,
+    plant names 24 of 40 run by a company / district with a site (17 by search result
+    only), 16 undecided. → **`web settle` route `ied_person`** (`settle.plan_ied_person`,
+    `person_name`): activity 6.6 (intensive livestock), a private person's name
+    ("Surname, First name" or 2–3 name words with a first name learned from the comma
+    forms), no legal form and no site on any row → `presumed_private`. 793 names. It runs
+    inside every `web settle` run whatever `--source` (the run resets all presumed rows).
+  - Hand check of the 946 MaStR names the judgement left open: stopped after 153 names
+    (88 % undecided: the sites cannot be read by the agents either). Test instead: plain
+    `http://` and https without certificate check (the imprint stage gives up on a
+    certificate error and never tries http) → 105 of 946 hosts readable, 805 not, 36
+    robots; of the 100 read by Opus, 66 are hoster placeholders / parked pages, 9 a site.
+    Written: 5 own, 15 group, 72 "no website exists" (the placeholder site kept as
+    candidate). 35 PfA names: 6 written (1 own, 5 group), 25 undecided, 4 held back;
+    the seven private persons stay open (no web trace).
+  - **Numbers after it:** MaStR 58 477 names → settled 45 181 (77.3 %), verified 23 951,
+    open 13 296 (not confirmed 1 025). IED 8 558 → **settled 5 749 (67.2 %, was
+    57.9 %)**, verified 3 106, presumed no website 803, open 2 809. PfA 3 766 → settled
+    3 738, verified 2 627, open 28. Backup `*.pre_hand6`.
+  - Proposed, NOT built: http / broken-certificate fallback inside the imprint stage for
+    all datasets; hand check of the ≈ 300 open IED plant names (landfills, heating
+    plants → operator's site); grounds surface from OSM buildings and site polygons
+    (Bremen measurement: rows with a surface 50.7 % → ≈ 83 %; `r1230/surface_bremen.py`).
 
 Other core fields:
 

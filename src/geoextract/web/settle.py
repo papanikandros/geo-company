@@ -35,7 +35,7 @@ from .. import config, paths
 from . import contact, impressum
 from .discover import _registered
 
-ROUTES = ("seat", "seat_wide", "public", "absent")
+ROUTES = ("seat", "seat_wide", "public", "absent", "ied_person")
 SEAT_SOURCE = "seat_link"
 PUBLIC_SOURCE = "wikidata_official"       # website_source and website_verified
 ABSENT = "presumed_private"               # website_absent
@@ -269,6 +269,50 @@ def plan_absent(ops: pd.DataFrame, nosite_names: set[str], providers: set[str]) 
     return set(ok[ok].index)
 
 
+_NOT_PERSON = re.compile(r"(?i)anlage|hof\b|farm\b|mast\b|zucht\b|stall\b|geflügel|gefluegel|\bschwein|ferkel|\bsauen|hähnchen"
+                         r"|hennen\b|\beier|agrar|\bguts?\b|betrieb|landwirt|\bgbr\b|\bkg\b|\bohg\b|gmbh|\be\.?\s?k\.?$|\be\.?\s?g\.?$"
+                         r"|werk\b|deponie|verwalt|gesellschaft|genossen|gemeinschaft|vermarkt|handel\b|[0-9&+/()]")
+_WORD = re.compile(r"^[A-ZÄÖÜ][a-zäöüßé]+(?:-[A-ZÄÖÜ]?[a-zäöüßé]+)*$")
+
+
+def person_name(name: object, first_names: set[str]) -> bool:
+    """A private person's name as the industrial-emissions register writes it: "Surname, First name", or two to
+    three name words of which one is a known first name ("Bernd Greiwing", "Wessel Hubert", "Austing gr. Christian").
+    Anything with a farm, plant or company word, a digit or a legal form is not."""
+    s = " ".join(str(name or "").split())
+    if not s or _NOT_PERSON.search(s):
+        return False
+    words = [w for w in s.replace(",", " ").split() if w.lower() not in ("gr.", "gr", "jun.", "sen.", "jr.", "dr.", "kl.", "zu", "von", "van", "de")]
+    if not 2 <= len(words) <= 3 or not all(_WORD.match(w) for w in words):
+        return False
+    if "," in s:
+        return True
+    return any(w in first_names for w in words)
+
+
+def plan_ied_person(gdf: pd.DataFrame) -> set[str]:
+    """Names of the industrial-emissions register to mark ``presumed_private``: intensive livestock (activity 6.6),
+    a private person's name, no legal form on any row and no website on any row. An ESTIMATE: in the hand sample
+    of 2026-12-30, 42 of 43 such names had no website (one undecided)."""
+    ied = gdf["source"].astype("string").str.contains("ied", regex=False).fillna(False).astype(bool) & gdf["name"].notna()
+    t = gdf.loc[ied, ["name", "ied_activity", "website", "website_absent"]].copy()
+    t["name"] = t["name"].astype(str).str.strip()
+    cls = gdf.loc[ied, "legal_form_class"].astype("string").fillna("unknown") if "legal_form_class" in gdf.columns else "unknown"
+    t["formless"] = (cls == "unknown")
+    t["livestock"] = t["ied_activity"].astype("string").fillna("").str.startswith("6.6")
+    t["site"] = t["website"].notna() | t["website_absent"].astype("string").fillna("").isin(["hand_checked"])
+    g = t.groupby("name").agg(formless=("formless", "all"), livestock=("livestock", "all"), site=("site", "any"))
+    pool = g.index[g["formless"] & g["livestock"] & ~g["site"]]
+    counts: dict[str, int] = {}
+    for n in pool:
+        if "," in n and not _NOT_PERSON.search(n):
+            for w in n.split(",", 1)[1].split():
+                if _WORD.match(w) and len(w) >= 3:
+                    counts[w] = counts.get(w, 0) + 1
+    first = {w for w, k in counts.items() if k >= 2}
+    return {n for n in pool if person_name(n, first)}
+
+
 def fetch_public(data_root: Path) -> pd.DataFrame:
     """Official websites of German municipalities, districts and associations from Wikidata (≈ 13 MB, CC0)."""
     import requests
@@ -370,6 +414,11 @@ def run(data_root: Path, scope: str, source: str = "mastr", routes: tuple[str, .
             stats["absent, community"] = len((comm & open_names) - has_site - set(web) - absent)
             absent |= (comm & open_names) - has_site - set(web)
 
+    persons: set[str] = set()
+    if "ied_person" in routes and "ied_activity" in gdf.columns:
+        persons = plan_ied_person(gdf)
+        stats["ied_person"] = len(persons)
+
     for route in ("public", "seat", "seat_wide"):
         stats[route] = sum(1 for v in web.values() if v[2] == route)
     stats["absent"] = len(absent)
@@ -404,6 +453,11 @@ def run(data_root: Path, scope: str, source: str = "mastr", routes: tuple[str, .
         print(f"[settle] kept as website_candidate: {int(rows_cand.sum())} rows")
     rows_absent = part & key.isin(absent) & gdf["website"].isna()
     gdf.loc[rows_absent, "website_absent"] = ABSENT
+    if persons:
+        ied = gdf["source"].astype("string").str.contains("ied", regex=False).fillna(False).astype(bool)
+        rows_p = ied & key.isin(persons) & gdf["website"].isna() & (gdf["website_absent"].astype("string").fillna("") != "hand_checked")
+        gdf.loc[rows_p, "website_absent"] = ABSENT
+        rows_absent = rows_absent | rows_p
     print(f"[settle] written: {n_rows} website rows, {int(rows_absent.sum())} rows marked {ABSENT}")
     for p in [*export.write_merged(gdf, data_root, scope), export.write_summary(gdf, data_root, scope, None, {})]:
         print(f"[out] {p}")
@@ -411,4 +465,4 @@ def run(data_root: Path, scope: str, source: str = "mastr", routes: tuple[str, .
 
 
 __all__ = ["run", "plan_seat", "plan_public", "plan_absent", "match_public", "public_index", "settled", "fetch_public",
-           "load_operators", "plan_seat_wide", "ROUTES", "SETTLED_VERDICTS", "ABSENT", "SEAT_SOURCE", "PUBLIC_SOURCE"]
+           "load_operators", "plan_seat_wide", "plan_ied_person", "person_name", "ROUTES", "SETTLED_VERDICTS", "ABSENT", "SEAT_SOURCE", "PUBLIC_SOURCE"]
