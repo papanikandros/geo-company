@@ -37,6 +37,8 @@ from urllib.parse import urlsplit
 
 import pandas as pd
 import requests
+
+from . import safefetch, urlscreen
 from rapidfuzz import fuzz
 
 from .. import paths
@@ -104,11 +106,7 @@ def _get(session: requests.Session, url: str, limit: int = BIG_PAGE, verify: boo
     try:
         r = session.get(url, timeout=12, stream=True, allow_redirects=True, headers={"User-Agent": impressum.USER_AGENT},
                         verify=verify)
-        raw = b""
-        for chunk in r.iter_content(65_536):
-            raw += chunk
-            if len(raw) >= limit:
-                break
+        raw = safefetch.read_capped(r, limit, chunk=65_536)
         return r.url, impressum.decode(raw, r.encoding), r.status_code
     except requests.RequestException:
         return None
@@ -169,12 +167,18 @@ def render(url: str) -> str | None:
     """The page as the installed Chromium builds it (scripts run, no images); None on failure."""
     if not BROWSER:
         return None
+    verdict = urlscreen.check(url)          # also keeps anything that is not an http(s) address away from the command line
+    if not verdict:
+        safefetch._refuse(url, verdict, "browser")
+        return None
+    gate = safefetch.browser_gate()          # every connection of the browser goes through the address guard
     for attempt in range(4):
         with tempfile.TemporaryDirectory(prefix="geoextract-chromium-", ignore_cleanup_errors=True) as prof:
             try:
                 out = subprocess.run(
                     [BROWSER, "--headless=new", "--disable-gpu", "--dump-dom", "--virtual-time-budget=7000",
-                     "--blink-settings=imagesEnabled=false", "--lang=de-DE", f"--user-data-dir={prof}", url],
+                     "--blink-settings=imagesEnabled=false", "--lang=de-DE", f"--user-data-dir={prof}", *gate.flags(),
+                     "--", url],
                     capture_output=True, timeout=BROWSER_TIMEOUT, check=False)
             except subprocess.TimeoutExpired:
                 return None                  # a slow page; a browser that cannot start raises (and is counted)
@@ -360,7 +364,7 @@ def run(data_root: Path, scope: str, source: str | None = None, workers: int = 1
         return pd.DataFrame()
     new: dict[str, dict] = {}
     if fetch:
-        session = requests.Session()
+        session = safefetch.session("recheck")
 
         def one_static(h):
             try:

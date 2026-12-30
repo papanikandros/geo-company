@@ -37,7 +37,9 @@ import time
 from pathlib import Path
 
 import pandas as pd
-import requests
+import requests  # noqa: F401
+
+from . import safefetch
 
 from .. import config, paths
 from ..resolve import normalize_name
@@ -82,7 +84,7 @@ def revive(data_root: Path, hosts: list[str], workers: int = 8) -> dict[str, int
     if not todo:
         return {}
     courts, cities = impressum.known_courts(data_root), impressum.known_cities(data_root)
-    session = requests.Session()
+    session = safefetch.session("hunt")
     session.headers.update({"User-Agent": impressum.USER_AGENT})
 
     def one(h: str) -> dict:

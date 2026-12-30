@@ -45,6 +45,7 @@ import urllib3
 from .. import config, paths
 from ..register.legalform import legal_form_from_name
 from ..resolve import normalize_name
+from . import safefetch
 from .discover import _GENERIC, _registered, _robots_allows, name_tokens
 from .hygiene import host_of
 
@@ -427,12 +428,8 @@ def fetch_html(session: requests.Session, url: str, verify: bool = True) -> tupl
                 time.sleep(2.0)
     if r is None:
         return None
-    raw = b""
     try:
-        for chunk in r.iter_content(16_384):
-            raw += chunk
-            if len(raw) >= PAGE_LIMIT:
-                break
+        raw = safefetch.read_capped(r, PAGE_LIMIT)
     except requests.RequestException:
         return None
     return r.url, decode(raw, r.encoding), r.status_code
@@ -610,7 +607,7 @@ _W: dict = {}
 
 
 def _pool_init(courts: set[str], cities: set[str]) -> None:
-    _W["session"] = requests.Session()
+    _W["session"] = safefetch.session("impressum")
     _W["session"].headers.update({"User-Agent": USER_AGENT})
     _W["courts"], _W["cities"] = courts, cities
 
@@ -652,7 +649,7 @@ def fetch_hosts(data_root: Path, hosts: list[str], workers: int = 8, tag: str = 
     todo = sorted({h for h in hosts if h not in known})
     if todo:
         courts, cities = known_courts(data_root), known_cities(data_root)
-        session = requests.Session()
+        session = safefetch.session("impressum")
         session.headers.update({"User-Agent": USER_AGENT})
         t0, new, done = time.time(), [], [0]
 

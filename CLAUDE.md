@@ -1080,6 +1080,49 @@ only, NOTHING written to the merged table yet — the integration needs its own 
       names without a website 297 accepted (15.4 %) — imprint 67 (3.5 %), title 97,
       site mention 133; with a legal form 23 %, trade names 14.5 %; 1 311 names had an
       own-looking hit in the first three places.
+    - **TODO, security (user 2026-12-30, very important; BEFORE any bulk fetch of given
+      addresses, i.e. before the Germany imprint run):** a URL screen that tests every
+      address before it is requested. It picks out addresses that carry an attack string
+      (path traversal such as `../` or `/proc/self/environ` also in encoded form, script
+      or SQL fragments, shell characters, embedded credentials, IP-literal or internal
+      hosts, odd ports, control characters …), does NOT call them, and saves them with
+      row id, source and the reason in a file for later analysis. Purpose: no hostile
+      address is ever requested without our knowledge. Applies to every stage that
+      fetches (imprint, recheck, hunt, top-hit, contact, operators) and to addresses
+      found on fetched pages (imprint links, redirects).
+      **BUILT the same evening (user go):** `web/urlscreen.py` (`check(url)`, pure: scheme,
+      user info, IP-literal / internal host, port 80 / 443 only, control characters,
+      then 10 payload rules on every percent-decoding layer; `record()` appends each
+      refusal to `data/geoextract/web/url_screen_log.jsonl` with stage, rule, severity
+      `attack` | `malformed`, matched text) and `web/safefetch.py` (`session(stage)`:
+      screen on the first request AND every redirect hop; connection guard — the socket
+      connects only to a tested, globally routable address, so a public name that
+      resolves to 127.0.0.1 / the router / a metadata service is refused; no proxy or
+      stored credentials from the environment; at most 5 forwards; `read_capped`: byte
+      limit on decompressed bytes + 45 s for the whole answer; `BrowserGate`: local
+      forward proxy the headless Chromium must use for every connection, plus hardening
+      switches; the address goes to Chromium only after the screen, behind `--`).
+      Wired into imprint, recheck, hunt, top-hit, operators (all through these). Plain
+      sessions remain only for fixed addresses of ours (search service, Internet
+      Archive, Wikidata). A refused address counts as a failed request — never fetch
+      it "to check". Tests: `tests/test_web_urlscreen.py`, `tests/test_web_safefetch.py`.
+      Audit of all 4.9 million addresses held (table, search caches, imprint cache;
+      `eval/url_screen_audit_2026-12-30.csv`): ≈ 1 600 refused, almost all malformed
+      (IP-literal hosts, broken host names, double encoding, line breaks); real planted
+      attack strings: 4 in the table (two `?T=/proc/self/environ` on schwarzenfeld.de,
+      one on drk-eu.de, one script fragment on awo-nr.de; all OSM / Overture, never
+      requested in full by us) and ≈ 10 among search results (SQL probe on
+      creed-ev.com, `?L=/.env` on egn-ueckermuende.de, script fragments). The top-hit
+      stage requests the first hits of a candidate in full and kept no request log, so
+      2–3 of those (rank 1: egn-ueckermuende.de, novatechgmbh.com) were probably
+      requested by earlier runs — typical scanner leftovers a search engine indexed,
+      answered like a normal page. One earlier redirect led our fetcher to 127.0.0.1
+      (annette-lampen.de). Research report: `reports/Safe URL fetching for crawlers.md`.
+      Still open (each needs a go): `urllib3` 2.7.0 → ≥ 2.8.1 (ten advisories in 2026,
+      mostly decompression); integrity hashes + Content-Security-Policy for the map
+      page; never run the browser stage as root on badserver1; blocklist of known
+      malware hosts (licences depend on non-commercial use); formula-safe Excel
+      exports; language-model agents that read pages get no shell and no secrets.
     - Not built, each needs a go: split imprint cache + Germany imprint run; the rule
       for "imprint names another entity" on map rows; revive + second imprint pass for
       map rows; chain copies (`web siblings` for osm / overture); free-search plan for

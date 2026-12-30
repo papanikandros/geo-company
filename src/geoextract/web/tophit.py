@@ -48,6 +48,7 @@ import requests
 from .. import paths
 from ..resolve import normalize_name
 from . import impressum, recheck, search
+from . import safefetch
 from .discover import _registered, _robots_allows, name_tokens
 from .hygiene import host_of
 
@@ -225,7 +226,8 @@ class Pages:
     """Page texts by address, fetched once; robots.txt respected, one request per second per host."""
 
     def __init__(self, deep: bool = False) -> None:
-        self.session = requests.Session()
+        self.session = safefetch.session("tophit")
+        self.archive = requests.Session()          # the Internet Archive: a fixed address of ours, not data
         self.lock = threading.Lock()
         self.text: dict[str, tuple[str, str] | None] = {}
         self.robots: dict[str, bool] = {}
@@ -267,7 +269,7 @@ class Pages:
                     got, route = (html, impressum.page_text(html)), "browser"
                 else:
                     recheck._archive_pace()
-                    a = recheck._get(self.session, f"https://web.archive.org/web/2id_/{url}", limit=600_000)
+                    a = recheck._get(self.archive, f"https://web.archive.org/web/2id_/{url}", limit=600_000)
                     if a is not None and a[2] == 200 and len(impressum.page_text(a[1])) >= THIN_PAGE:
                         got, route = (a[1], impressum.page_text(a[1])), "archive"
             if got is not None:

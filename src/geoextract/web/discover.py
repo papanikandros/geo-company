@@ -104,11 +104,8 @@ def fetch_text(session: requests.Session, host: str, limit: int = 150_000) -> tu
             r = session.get(f"{scheme}://{host}/", timeout=8, stream=True, allow_redirects=True)
             if r.status_code >= 400:
                 continue
-            raw = b""
-            for chunk in r.iter_content(16_384):
-                raw += chunk
-                if len(raw) >= limit:
-                    break
+            from . import safefetch
+            raw = safefetch.read_capped(r, limit)
             enc = r.encoding or "utf-8"
             text = raw.decode(enc, errors="replace")
             text = html.unescape(_TAG_RE.sub(" ", text))
