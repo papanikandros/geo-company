@@ -915,9 +915,56 @@ only, NOTHING written to the merged table yet — the integration needs its own 
   at download time and are marked "check first"). None of them was run again.
   Missing for a yearly refresh of OSM / MaStR: a carry-over step that moves the website
   results (verdicts, hand checks, group links, candidates) to the rebuilt table.
-- Open: `web recheck` for the unconfirmed member-list sites; the member lists are not yet
-  in the canonical preview (`scripts/preview_layer.py`); hand sample of the links not done
-  (two samples read by name only).
+- Open: the member lists are not yet in the canonical preview
+  (`scripts/preview_layer.py`); hand sample of the links not done (two samples read by
+  name only).
+
+**Round 2026-12-30 (user go for five steps; DE table written, NOT on badserver1).**
+- Second imprint pass for the rows with a membership (`web recheck --scope DE --source
+  associations --no-archive`, 26 min; 278 hosts plain, 407 through the headless browser):
+  271 rows newly verified, 1 154 → group (the imprint names another entity; 956 of them
+  had the verdict `mismatch`). No verified site lost.
+- **Stage `geoextract carry --scope DE --from <old …_4326.parquet> [--dry-run]`
+  (`carry.py`)** — the carry-over step for a yearly refresh of OpenStreetMap / MaStR.
+  Pairs old and new rows: same id → shared member id → name key + postcode (unique in the
+  new table) → name key unique in both; the first two need name agreement (ratio ≥ 85).
+  A settled old result brings its whole website block (a different site of the new
+  extract becomes `website_candidate`); an unsettled old site never replaces a new one;
+  `website_absent`, candidates, `legal_name`, `legal_form` only where empty. Old rows
+  with a result and no new row → `geoextract/eval/carry_unmatched_<scope>.csv`.
+  Order after a refresh: `extract` → `attach` → `carry` → `register match` → `register
+  forms` → `web siblings` → `web settle` → serve build. Check on the real table (20 % of
+  the result rows given a new id, nothing written): 155 930 of 159 518 settled sites
+  reproduced; 89 % among the rows that lost their id. Never run on a real refresh yet.
+  Known gap: when several old rows map to one new row, the losers appear in the
+  unmatched list.
+- The download addresses that were not written down (register dump 2019, GLEIF, VG5000,
+  Common Crawl) were confirmed by a header request, no download; sizes equal the files in
+  use. GLEIF's `latest.csv` forwards to the day's zip, so the script takes that address.
+- **Stage `geoextract web operators --scope DE` (`web/operators.py`)**: website of the
+  IED operating companies (raw field `Muttergesellschaft`) that have no verified site in
+  the table, from cached search answers only; result in `web/ied_operator_sites.parquet`
+  (no table write). `web siblings` route `ied_parent` uses these sites like donors.
+  961 Serper queries (961 credits, ≈ 28 800 left) → 897 companies with an own-looking
+  hit → **194 accepted** (37 by imprint, 97 by title, 60 by a mention on a domain that is
+  the company's name). `ied_parent` rows 269 → 439. Sample read by name and domain only.
+- **Language-model judgement of the unconfirmed MaStR names** (`web tophit --source
+  mastr --unconfirmed --deep --cases`, 5 h, 15 757 pages: 66 names imprint-verified by
+  the deep read itself; 2 121 cases → 142 batches of 15, one Opus subagent each through
+  three coordinator agents in waves of ten, ≈ 24 million tokens, ≈ 165 000 per batch):
+  own 716, group 335, none 190, unclear 880 → **989 names written**, 946 left for a hand
+  check (most: no page of the site could be read), 184 "none" without a change.
+  30 written verdicts read: plausible; several rest on a search snippet, an e-mail
+  domain or background knowledge of the group, not on a page read.
+  Files in `~/.claude/jobs/14a91bc8/tmp/`: `judge_u/`, `r1230/` (cases, verdicts, review
+  lists, run scripts), `make_batches3.py` (three-digit batch names).
+- **Numbers 2026-12-30:** MaStR 58 477 names → **settled 45 085 (77.1 %, was 75.3 %)**,
+  verified 23 951, own by language model 1 149 (was 479), group by language model 491,
+  search hit 693; open 13 392 (no website 11 623, **not confirmed 1 117, was ≈ 2 100**,
+  dead / other 650). With WZ code 46 816 → settled 36 636 (78.3 %), verified 19 560
+  (41.8 %). IED 8 558 names → settled 4 955 (57.9 %), verified 3 106, group 1 250 (was
+  1 144), open 3 603 (was 3 794). PfA 3 766 names → settled 3 731, verified 2 627, open 35.
+  Backups: `*.pre_recheck_assoc`, `*.pre_mastr_unconf`, `*.pre_ops`, `*.pre_unconf_judge`.
 
 Other core fields:
 

@@ -68,6 +68,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_raw_build.add_argument("--sources", default="ied,mastr,register", help="comma-separated: ied, mastr, register")
     _add_common(p_raw_build)
 
+    p_car = sub.add_parser("carry", help="after a rebuild of the merged table: carry the website results (verdicts, "
+                                         "found sites, hand checks, group links, candidates) over from the old table")
+    p_car.add_argument("--scope", default="bremen", help='state (name/code) or "DE"')
+    p_car.add_argument("--from", dest="source", required=True, help="the earlier merged table (…_4326.parquet)")
+    p_car.add_argument("--dry-run", action="store_true", help="count only, no write")
+    _add_common(p_car)
     p_att = sub.add_parser("attach", help="attach association member lists and emissions-trading installations "
                                           "to the merged table (match, link, append, attach.py)")
     p_att.add_argument("--scope", default="DE", help='state (name/code) or "DE"')
@@ -135,6 +141,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_web_sb.add_argument("--source", default=None, help="only rows whose source names this dataset, e.g. abwaerme")
     p_web_sb.add_argument("--dry-run", action="store_true", help="plan only, no write")
     _add_common(p_web_sb)
+    p_web_op = web_sub.add_parser("operators", help="websites of the operating companies behind industrial-emissions "
+                                                    "plants, from the cached search answers (no table write)")
+    p_web_op.add_argument("--scope", default="bremen", help='state (name/code) or "DE"')
+    p_web_op.add_argument("--workers", type=int, default=8)
+    p_web_op.add_argument("--deep", action="store_true", help="browser and Internet Archive for pages the plain fetch cannot read")
+    p_web_op.add_argument("--dry-run", action="store_true", help="counts only, no fetch")
+    _add_common(p_web_op)
     p_web_hu = web_sub.add_parser("hunt", help="stage 3g: targeted website hunt for one part of the table (revive dead "
                                                "hosts, e-mail domain, cached imprint texts, wider domain guesses)")
     p_web_hu.add_argument("--scope", default="bremen", help='state (name/code) or "DE"')
@@ -238,7 +251,9 @@ def main(argv: list[str] | None = None) -> int:
         from .pipeline import run_all
         return run_all(scope=args.scope, sources=args.sources, data_dir=args.data_dir)
     if args.command == "attach":
-        from . import attach, config as _config, paths as _paths
+        from . import attach
+        from . import config as _config
+        from . import paths as _paths
         if args.verify:
             attach.verify(_paths.data_root(args.data_dir), _config.scope_name(args.scope),
                           tuple(s.strip() for s in args.sources.split(",") if s.strip()))
@@ -247,7 +262,8 @@ def main(argv: list[str] | None = None) -> int:
                    tuple(s.strip() for s in args.sources.split(",") if s.strip()), dry_run=args.dry_run)
         return 0
     if args.command == "raw" and args.raw_cmd == "build":
-        from . import paths as _paths, rawrecords
+        from . import paths as _paths
+        from . import rawrecords
         written = rawrecords.build(_paths.data_root(args.data_dir),
                                    [x.strip() for x in args.sources.split(",") if x.strip()])
         for p in written:
@@ -330,6 +346,21 @@ def main(argv: list[str] | None = None) -> int:
         from .web import siblings as web_siblings
         web_siblings.run(_paths.data_root(args.data_dir), _config.scope_name(args.scope), source=args.source,
                          dry_run=args.dry_run)
+        return 0
+    if args.command == "carry":
+        from pathlib import Path as _Path
+
+        from . import carry
+        from . import config as _config
+        from . import paths as _paths
+        carry.run(_paths.data_root(args.data_dir), _config.scope_name(args.scope), _Path(args.source), dry_run=args.dry_run)
+        return 0
+    if args.command == "web" and args.web_cmd == "operators":
+        from . import config as _config
+        from . import paths as _paths
+        from .web import operators as web_operators
+        web_operators.find(_paths.data_root(args.data_dir), _config.scope_name(args.scope), workers=args.workers,
+                           deep=args.deep, dry_run=args.dry_run)
         return 0
     if args.command == "web" and args.web_cmd == "hunt":
         from . import config as _config

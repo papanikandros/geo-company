@@ -34,15 +34,18 @@ Where the fetch step of each source lives:
 | OpenStreetMap, IED, PfA, Overture | address constants in `src/geoextract/config.py`, fetched by the pipeline (`geoextract run`, `download.py`) |
 | MaStR | `mastr/README.md` (`fetch_export_segmented.sh`, `parse_export.py`, `parse_storage_units.py`) |
 | Handelsregister 2022 | `registers/fetch_handelsregister_2022.sh` (run inside `data/raw/handelsregister/`) |
-| Handelsregister 2019, GLEIF, Common Crawl, WZ key, sEEnergies, VG5000 | `fetch_static_files.sh <name>` — three addresses there were not written down at download time and are marked as to be checked |
+| Handelsregister 2019, GLEIF, Common Crawl, WZ key, sEEnergies, VG5000 | `fetch_static_files.sh <name>` — all addresses confirmed by a header request on 2026-12-30 |
 | Wikidata | `geoextract wikidata enrich`, `geoextract web settle --fetch` |
 | Association member lists | `associations/refresh.sh <key>` |
 | Emissions trading, DEHSt list, euets.info | `ets/fetch_ets.sh` |
 
 A refresh of OpenStreetMap or MaStR rebuilds the merged table. The website results on the
 present table (verdicts, hand checks, group links, candidates) must be carried over to the
-new one by entity id and name — that carry-over step is NOT built yet; build it before the
-first yearly refresh.
+new one by entity id and name: keep a copy of the old table, then run
+`geoextract extract` → `geoextract attach` → `geoextract carry --scope DE --from <old
+…_4326.parquet>` (try `--dry-run` first) → `register match` → `register forms` →
+`web siblings` → `web settle` → serve build. Old rows with a result that found no new row
+are listed in `geoextract/eval/carry_unmatched_<scope>.csv` for a hand review.
 
 Paid / metered services (no bulk file): Serper (Google results, key `SERPER_API_KEY`,
 cache `geoextract/web/search_cache_serper.parquet`), the free search engines behind SearXNG

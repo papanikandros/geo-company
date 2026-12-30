@@ -31,9 +31,8 @@ import pandas as pd
 
 from .. import paths
 from ..resolve import normalize_name
-from . import contact, impressum
+from . import contact, impressum, operators
 from .discover import _registered, name_tokens
-from .hygiene import host_of
 
 ROUTES = ("same_name", "group_name", "name_prefix", "ied_parent")
 GROUP_MIN_ROWS = 5        # rows that must back a brand's domain …
@@ -241,8 +240,12 @@ def run(data_root: Path, scope: str, source: str | None = None, dry_run: bool = 
     if raw.exists() and "member_ids" in gdf.columns:
         is_ied = gdf["source"].astype("string").str.contains("ied", regex=False).fillna(False)
         todo = [(i, gdf.at[i, "name"], gdf.at[i, "id"], gdf.at[i, "member_ids"]) for i in rest if i not in plan and is_ied.at[i]]
-        for i, k in plan_parent(todo, ied_operators(raw), by_key).items():
-            plan[i] = (None, by_key[k], "ied_parent")
+        # operating companies that are no row with a verified site: the site the operator search accepted
+        ops_key, ops_url = operators.accepted(data_root)
+        both = {**ops_key, **by_key}
+        url_of = {**ops_url, **url_of}
+        for i, k in plan_parent(todo, ied_operators(raw), both).items():
+            plan[i] = (None, both[k], "ied_parent")
 
     for i, (donor, host, route) in plan.items():
         stats[route] = stats.get(route, 0) + 1
