@@ -221,6 +221,43 @@ def _relay(a: socket.socket, b: socket.socket, seconds: float = _GATE_SECONDS) -
                 return
 
 
+GATE_ERRORS: dict[str, int] = {}     # why the gate could not connect: exception + errno → count
+GATE_PACE_S = 0.03                   # at most ≈ 33 new connections per second over all browser workers
+GATE_UNREACHABLE = (101, 113)        # ENETUNREACH, EHOSTUNREACH: OUR line after a burst of new connections, not the site
+GATE_HOLD_S = 12.0                   # all new connections wait this long after such an answer …
+GATE_TRIES = 3                       # … and the refused one is tried again
+_gate_lock = threading.Lock()
+_gate_next = [0.0]
+
+
+def _gate_wait(hold: float = 0.0) -> None:
+    """One slot per GATE_PACE_S for a new connection; ``hold`` pushes every later slot back."""
+    with _gate_lock:
+        now = time.monotonic()
+        if hold:
+            _gate_next[0] = max(_gate_next[0], now + hold)
+            return
+        slot = max(now, _gate_next[0])
+        _gate_next[0] = slot + GATE_PACE_S
+    if slot > now:
+        time.sleep(slot - now)
+
+
+def _gate_connect(host: str, port: int) -> socket.socket:
+    for attempt in range(GATE_TRIES):
+        _gate_wait()
+        try:
+            return guarded_connect(host, port, 15.0)
+        except OSError as exc:
+            if exc.errno not in GATE_UNREACHABLE or attempt == GATE_TRIES - 1:
+                raise
+            GATE_ERRORS["waited (unreachable)"] = GATE_ERRORS.get("waited (unreachable)", 0) + 1
+            _gate_wait(GATE_HOLD_S)
+    raise OSError("unreachable")
+
+
+
+
 class _GateHandler(socketserver.StreamRequestHandler):
     timeout = 20
 
@@ -249,7 +286,7 @@ class _GateHandler(socketserver.StreamRequestHandler):
                 verdict = urlscreen.check(f"https://{host}:{port}/") if port.isdigit() else Verdict(False, "bad_host", target[:80])
                 if not verdict:
                     return self._deny(target, verdict)
-                up = guarded_connect(host.strip("[]"), int(port), 15.0)
+                up = _gate_connect(host.strip("[]"), int(port))
                 self.wfile.write(b"HTTP/1.1 200 Connection established\r\n\r\n")
             else:
                 verdict = urlscreen.check(target)
@@ -257,14 +294,16 @@ class _GateHandler(socketserver.StreamRequestHandler):
                     return self._deny(target, verdict)
                 from urllib.parse import urlsplit
                 parts = urlsplit(target)
-                up = guarded_connect(parts.hostname or "", parts.port or 80, 15.0)
+                up = _gate_connect(parts.hostname or "", parts.port or 80)
                 path = (parts.path or "/") + ("?" + parts.query if parts.query else "")
                 keep = [h for h in head if not h.lower().startswith((b"proxy-", b"connection:"))]
                 up.sendall(f"{method} {path} HTTP/1.1\r\n".encode("latin-1") + b"".join(keep) + b"Connection: close\r\n\r\n")
         except LocationValueError:
             self.wfile.write(b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
             return None
-        except OSError:
+        except OSError as exc:
+            key = f"{type(exc).__name__} {exc.errno}"
+            GATE_ERRORS[key] = GATE_ERRORS.get(key, 0) + 1
             self.wfile.write(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
             return None
         try:

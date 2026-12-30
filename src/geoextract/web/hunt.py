@@ -39,11 +39,9 @@ from pathlib import Path
 import pandas as pd
 import requests  # noqa: F401
 
-from . import safefetch
-
 from .. import config, paths
 from ..resolve import normalize_name
-from . import ccindex, contact, impressum, recheck
+from . import ccindex, contact, impcache, impressum, recheck, safefetch
 from .discover import _registered, dns_lookup, name_tokens
 
 ROUTES = ("revive", "email", "imprint_text", "guess")
@@ -77,8 +75,7 @@ def _other(host: str) -> str:
 def revive(data_root: Path, hosts: list[str], workers: int = 8) -> dict[str, int]:
     """Second fetch for cached ``dead`` / ``error`` hosts, also under the other spelling
     (with / without ``www.``); a host that answers replaces its record. Returns counts."""
-    cache_p = impressum.cache_parquet(data_root)
-    cache = pd.read_parquet(cache_p)
+    cache = impcache.read(data_root, hosts=[h for h in hosts if isinstance(h, str)], columns=["status"])
     status = dict(zip(cache["host"], cache["status"]))
     todo = sorted({h for h in hosts if isinstance(h, str) and status.get(h) in ("dead", "error")})
     if not todo:
@@ -108,8 +105,7 @@ def revive(data_root: Path, hosts: list[str], workers: int = 8) -> dict[str, int
             if k % 500 == 0 or k == len(todo):
                 print(f"[hunt:revive] {k}/{len(todo)} hosts, {len(new)} alive again ({time.time() - t0:.0f} s)")
     if new:
-        cache = impressum._merge_cache(pd.read_parquet(cache_p), new)
-        cache.to_parquet(cache_p, index=False)
+        impcache.upsert(data_root, new)
     return dict(out)
 
 
@@ -216,7 +212,7 @@ def _write(gdf: pd.DataFrame, i, host: str, rec: dict, v: str, route: str, rel: 
 
 
 def run(data_root: Path, scope: str, sources: list[str], wz_only: bool = True, routes: tuple[str, ...] = ROUTES,
-        workers: int = 8, dry_run: bool = False) -> pd.DataFrame:
+        workers: int = 8, dry_run: bool = False, group: bool = True) -> pd.DataFrame:
     import geopandas as gpd
 
     from .. import export
@@ -238,7 +234,7 @@ def run(data_root: Path, scope: str, sources: list[str], wz_only: bool = True, r
     dom = dom[dom.notna() & ~dom.map(lambda d: isinstance(d, str) and (d in static or _registered(d) in static))]
 
     def load() -> dict[str, dict]:
-        return {r["host"]: r for r in pd.read_parquet(impressum.cache_parquet(data_root)).to_dict("records")}
+        return {r["host"]: r for r in impcache.read(data_root).to_dict("records")}
 
     # --- revive ----------------------------------------------------------------------------
     if "revive" in routes and not dry_run:
@@ -262,9 +258,9 @@ def run(data_root: Path, scope: str, sources: list[str], wz_only: bool = True, r
                 stats["revive: verified"] += 1
             else:
                 gdf.at[i, "website_verified"], gdf.at[i, "website_verified_at"] = ("mismatch" if v == "name" else v), today
-                if v in ("mismatch", "name", "plz") and not isinstance(gdf.at[i, "website_relation"], str):
+                if group and v in ("mismatch", "name", "plz") and not isinstance(gdf.at[i, "website_relation"], str):
                     gdf.at[i, "website_relation"] = "group"
-                stats[f"revive: {'group' if v in ('mismatch', 'name', 'plz') else v}"] += 1
+                stats[f"revive: {('group' if group else 'other entity') if v in ('mismatch', 'name', 'plz') else v}"] += 1
 
     # --- e-mail domain ---------------------------------------------------------------------
     if "email" in routes:

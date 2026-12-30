@@ -136,10 +136,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_web_rc.add_argument("--browser-workers", type=int, default=6)
     p_web_rc.add_argument("--no-browser", action="store_true", help="skip the Chromium retry")
     p_web_rc.add_argument("--no-static", action="store_true", help="skip the plain re-fetch")
+    p_web_rc.add_argument("--no-group", action="store_true", help="an imprint naming another entity stays undecided (no group claim)")
     p_web_rc.add_argument("--no-archive", action="store_true", help="skip the Internet Archive copy for sites that refuse the fetch")
     p_web_rc.add_argument("--no-fetch", action="store_true", help="only re-compare the imprints already cached")
     p_web_rc.add_argument("--dry-run", action="store_true", help="counts only, no fetch, no write")
     _add_common(p_web_rc)
+    p_web_ch = web_sub.add_parser("chains", help="stage 3j: a branch without a website takes the site of its chain "
+                                                 "(map sources; no network)")
+    p_web_ch.add_argument("--scope", default="bremen", help='state (name/code) or "DE"')
+    p_web_ch.add_argument("--donors", default=None, help='count the evidence in this table, e.g. "DE" for a state run')
+    p_web_ch.add_argument("--review", default=None, help="write the accepted chain names to this csv file")
+    p_web_ch.add_argument("--dry-run", action="store_true", help="plan and list, no table write")
+    p_web_ch.add_argument("--data-dir", default=None)
     p_web_sb = web_sub.add_parser("siblings", help="stage 3f: websites from rows with the same name or the same brand "
                                                    "word (no network)")
     p_web_sb.add_argument("--scope", default="bremen", help='state (name/code) or "DE"')
@@ -161,6 +169,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_web_hu.add_argument("--routes", default=None, help="comma-separated subset of revive,email,imprint_text,guess")
     p_web_hu.add_argument("--workers", type=int, default=8)
     p_web_hu.add_argument("--dry-run", action="store_true", help="no fetch, no write")
+    p_web_hu.add_argument("--no-group", action="store_true", help="revive: an imprint naming another entity stays undecided")
     _add_common(p_web_hu)
     p_web_th = web_sub.add_parser("tophit", help="stage 3h: top search hit from the cached answers as website when the "
                                                  "site or the result names the company (no imprint proof needed)")
@@ -349,7 +358,17 @@ def main(argv: list[str] | None = None) -> int:
         web_recheck.run(_paths.data_root(args.data_dir), _config.scope_name(args.scope), source=args.source,
                         workers=args.workers, browser=not args.no_browser, browser_workers=args.browser_workers,
                         fetch=not args.no_fetch, dry_run=args.dry_run, archive=not args.no_archive,
-                        static=not args.no_static)
+                        static=not args.no_static, group=not args.no_group)
+        return 0
+    if args.command == "web" and args.web_cmd == "chains":
+        from pathlib import Path as _Path
+
+        from . import config as _config
+        from . import paths as _paths
+        from .web import chains as web_chains
+        web_chains.run(_paths.data_root(args.data_dir), _config.scope_name(args.scope),
+                       donor_scope=_config.scope_name(args.donors) if args.donors else None, dry_run=args.dry_run,
+                       review=_Path(args.review) if args.review else None)
         return 0
     if args.command == "web" and args.web_cmd == "siblings":
         from . import config as _config
@@ -380,7 +399,7 @@ def main(argv: list[str] | None = None) -> int:
         web_hunt.run(_paths.data_root(args.data_dir), _config.scope_name(args.scope),
                      sources=[s.strip() for s in args.sources.split(",") if s.strip()], wz_only=not args.all_mastr,
                      routes=tuple(r.strip() for r in args.routes.split(",")) if args.routes else web_hunt.ROUTES,
-                     workers=args.workers, dry_run=args.dry_run)
+                     workers=args.workers, dry_run=args.dry_run, group=not args.no_group)
         return 0
     if args.command == "web" and args.web_cmd == "tophit":
         from pathlib import Path as _Path

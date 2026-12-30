@@ -37,13 +37,11 @@ from urllib.parse import urlsplit
 
 import pandas as pd
 import requests
-
-from . import safefetch, urlscreen
 from rapidfuzz import fuzz
 
 from .. import paths
 from ..resolve import normalize_name
-from . import ccindex, impressum
+from . import ccindex, impcache, impressum, safefetch, urlscreen
 from .discover import _GENERIC, _registered, name_tokens
 from .hygiene import host_of
 
@@ -272,7 +270,7 @@ def find_archived(session: requests.Session, host: str, courts=None, cities=None
     """Imprint of ``host`` from the Internet Archive's copy, for a site that refuses our fetch
     (bot protection) but let the archive in. The record's ``imp_url`` is the archive address,
     so the provenance shows that a copy was read, and of which day."""
-    bare = host[4:] if host.startswith("www.") else host
+    bare = host.removeprefix("www.")
     rows = None
     for attempt in range(ARCHIVE_TRIES):
         _archive_pace()
@@ -327,7 +325,11 @@ def _pool(fn, hosts: list[str], workers: int, tag: str) -> dict[str, dict]:
 
 
 def run(data_root: Path, scope: str, source: str | None = None, workers: int = 16, browser: bool = True,
-        browser_workers: int = 6, fetch: bool = True, dry_run: bool = False, archive: bool = True, static: bool = True) -> pd.DataFrame:
+        browser_workers: int = 6, fetch: bool = True, dry_run: bool = False, archive: bool = True, static: bool = True,
+        group: bool = True) -> pd.DataFrame:
+    """``group=False``: a readable imprint that names another entity does NOT become a group site — the row keeps
+    the verdict ``mismatch`` / ``plz``. For the map sources (OpenStreetMap, Overture), where the entity behind a
+    trade name is often simply the operator and no group rule is decided yet."""
     import duckdb
     import geopandas as gpd
 
@@ -341,13 +343,12 @@ def run(data_root: Path, scope: str, source: str | None = None, workers: int = 1
     pre = duckdb.connect().execute(
         f"""SELECT website_host, website_verified FROM read_parquet('{merged}') WHERE website IS NOT NULL
             AND website_host IS NOT NULL AND name IS NOT NULL AND website_verified IN ({verdicts}){like}""").fetchall()
-    cache_p = impressum.cache_parquet(data_root)
-    cache = pd.read_parquet(cache_p)
+    cache = impcache.read(data_root, hosts={h for h, _ in pre})      # only the records of this run's hosts
     courts, cities = impressum.known_courts(data_root), impressum.known_cities(data_root)
     if not dry_run:
         cache, fixed = impressum.repair_cache(cache, courts, cities)
         if fixed:
-            cache.to_parquet(cache_p, index=False)
+            impcache.upsert(data_root, cache[cache["host"].isin(fixed)])
             print(f"[recheck] {len(fixed)} cached imprint texts decoded again (UTF-8 read as Latin-1)")
     recs = {r["host"]: r for r in cache.to_dict("records")}
     hosts = sorted({h for h, _ in pre})
@@ -385,6 +386,8 @@ def run(data_root: Path, scope: str, source: str | None = None, workers: int = 1
             if static and no_page:
                 time.sleep(60)               # let the network settle after the parallel plain fetches
             new.update(_pool(one_browser, todo, browser_workers, "browser"))
+            if safefetch.GATE_ERRORS:        # the gate could not connect: our line, or the sites
+                print(f"[recheck:browser] gate: {dict(sorted(safefetch.GATE_ERRORS.items(), key=lambda kv: -kv[1]))}")
         if archive:
             def one_archive(h):
                 try:
@@ -399,8 +402,7 @@ def run(data_root: Path, scope: str, source: str | None = None, workers: int = 1
             today = time.strftime("%Y-%m-%d")
             for r in new.values():
                 r["checked_at"] = today
-            cache = impressum._merge_cache(cache, list(new.values()))
-            cache.to_parquet(cache_p, index=False)
+            impcache.upsert(data_root, list(new.values()))
             recs.update(new)
     gdf = gpd.read_parquet(merged)
     impressum.ensure_columns(gdf)
@@ -434,7 +436,7 @@ def run(data_root: Path, scope: str, source: str | None = None, workers: int = 1
             plz_ok = isinstance(plz, str) and (plz == rec.get("imp_plz") or plz in set(impressum._as_list(rec.get("postcodes"))))
             v = "name+plz" if plz_ok else "name"
         given = gdf.at[i, "website_source"] in ("extract", "propagated", "wikidata") and gdf.at[i, "website_kind"] == "own"
-        label = _registered(host[4:] if host.startswith("www.") else host).split(".")[0]
+        label = _registered(host.removeprefix("www.")).split(".")[0]
         if v == "name+plz" or (v == "name" and (whole or given or ccindex.accept(rec, v, name, label))):
             impressum.write_row(gdf, i, rec, v, today)
             stats[f"{old} → verified"] = stats.get(f"{old} → verified", 0) + 1
@@ -445,7 +447,7 @@ def run(data_root: Path, scope: str, source: str | None = None, workers: int = 1
             v = "mismatch"                   # shares words with the imprint's owner, but is not it
         gdf.at[i, "website_verified"] = v
         gdf.at[i, "website_verified_at"] = today
-        if v in ("mismatch", "plz"):
+        if v in ("mismatch", "plz") and group:
             gdf.at[i, "website_relation"] = "group"
             stats[f"{old} → group"] = stats.get(f"{old} → group", 0) + 1
         else:

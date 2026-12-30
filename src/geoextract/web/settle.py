@@ -32,7 +32,7 @@ from pathlib import Path
 import pandas as pd
 
 from .. import config, paths
-from . import contact, impressum
+from . import contact, impcache, impressum
 from .discover import _registered
 
 ROUTES = ("seat", "seat_wide", "public", "absent", "ied_person")
@@ -391,7 +391,7 @@ def run(data_root: Path, scope: str, source: str = "mastr", routes: tuple[str, .
         good = good.assign(reg=good["website_host"].map(lambda h: _registered(contact._bare(h) or "")), name=good["name"].str.strip())
         site_of = good.groupby("name")["reg"].agg(lambda s: s.iloc[0] if s.nunique() == 1 else None).dropna().to_dict()
         url_of = good.drop_duplicates("reg").set_index("reg")["website"].to_dict()
-        cache = pd.read_parquet(impressum.cache_parquet(data_root), columns=["host", "text"]).dropna(subset=["text"])
+        cache = impcache.read(data_root, columns=["host", "text"]).dropna(subset=["text"])
         cache["reg"] = cache["host"].map(lambda h: _registered(contact._bare(h) or ""))
         wanted = set(site_of.values())
         text = cache[cache["reg"].isin(wanted)].groupby("reg")["text"].agg(" ".join).to_dict()
@@ -399,7 +399,7 @@ def run(data_root: Path, scope: str, source: str = "mastr", routes: tuple[str, .
             web[n] = (url_of.get(reg, f"https://{reg}"), "group", "seat")
     cand_of: dict[str, str] = {}
     if "seat_wide" in routes:
-        wide = pd.read_parquet(impressum.cache_parquet(data_root))
+        wide = impcache.read(data_root)
         wide = wide.reindex(columns=["host", "text", "imp_street", "imp_plz", "imp_legal_name"]).dropna(subset=["text"])
         wide["reg"] = wide["host"].map(lambda h: _registered(contact._bare(h) or ""))
         from . import search

@@ -159,3 +159,32 @@ def test_browser_gate_passes_an_allowed_page(site, monkeypatch):
         assert server.seen == ["/page"]
     finally:
         gate.close()
+
+
+def test_gate_waits_out_an_unreachable_answer(monkeypatch):
+    """ENETUNREACH / EHOSTUNREACH is our own line after a burst: wait, try again; any other error is the site's."""
+    calls = []
+
+    def fake(host, port, timeout):
+        calls.append(host)
+        if len(calls) < 3:
+            raise OSError(113, "No route to host")
+        return "socket"
+
+    monkeypatch.setattr(safefetch, "guarded_connect", fake)
+    monkeypatch.setattr(safefetch, "GATE_HOLD_S", 0.01)
+    monkeypatch.setattr(safefetch, "GATE_ERRORS", {})
+    assert safefetch._gate_connect("example.de", 443) == "socket"
+    assert len(calls) == 3 and safefetch.GATE_ERRORS == {"waited (unreachable)": 2}
+
+    def refused(host, port, timeout):
+        calls.append(host)
+        raise ConnectionRefusedError(111, "refused")
+
+    calls.clear()
+    monkeypatch.setattr(safefetch, "guarded_connect", refused)
+    try:
+        safefetch._gate_connect("example.de", 443)
+    except ConnectionRefusedError:
+        pass
+    assert len(calls) == 1

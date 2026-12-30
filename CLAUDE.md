@@ -1136,6 +1136,63 @@ only, NOTHING written to the merged table yet — the integration needs its own 
       for "imprint names another entity" on map rows; revive + second imprint pass for
       map rows; chain copies (`web siblings` for osm / overture); free-search plan for
       the rows without a site.
+    - **Bremen round 2026-12-30 night (user go for four points; Bremen table written,
+      DE table untouched, nothing on badserver1; the Germany imprint run waits for the
+      user's word).**
+      - Imprint cache split: `web/impcache.py` keeps it as 256 parquet parts under
+        `web/impressum_cache/part_NNN.parquet` (part = checksum of the host modulo 256);
+        `read(data_root, hosts=…, columns=…)`, `upsert` (rewrites only the parts
+        concerned), `hosts`, `split` (automatic on first access; old file kept as
+        `impressum_cache.pre_split.parquet`). 231 254 hosts, 540 MB. Imprint, recheck,
+        hunt, contact, settle use it. Known limit for Germany scale: contact, settle and
+        the imprint-text route of hunt still read the whole cache. Old scratch scripts
+        that open the single file must switch to `impcache.read`.
+      - `web recheck --no-group` and `web hunt --no-group`: an imprint that names
+        another entity stays undecided (no `website_relation = group`). ALWAYS use the
+        switch for OSM / Overture rows — the rule for them is not decided (the revive
+        route had written 134 group claims on Bremen map rows; taken back).
+      - Browser step repaired. Since the forward proxy (`safefetch.BrowserGate`) exists,
+        Chromium reports `ERR_TUNNEL_CONNECTION_FAILED` instead of
+        `ERR_ADDRESS_UNREACHABLE`, so the wait-and-retry of `render()` never fired: after
+        ≈ 150 browser calls this machine's line refuses new connections (errno 113 / 101)
+        and the step found 46 imprints on 2 080 hosts. Now the gate itself paces new
+        connections (`GATE_PACE_S` 0.03 s) and, on errno 101 / 113, holds all
+        connections 12 s and retries up to 3 times (`_gate_connect`; counters in
+        `safefetch.GATE_ERRORS`, printed by recheck when not empty). Same hosts after
+        the fix: **397 imprints on 1 965 hosts** in 75 min (≈ 2.3 s per host).
+      - Bremen numbers, map-only organisation rows with an own site (18 079), after
+        revive (2 920 dead hosts → 523 alive, 46 min) + second pass (plain 156 imprints
+        on 1 506 hosts) + repaired browser step: **imprint-verified 9 139 → 10 338
+        (57.2 %, was 50.5 %)**: name + postcode 6 426 (35.5 %), name 3 912 (21.6 %);
+        dead 2 454 (13.6), imprint names another entity 1 266 (7.0), no imprint page
+        1 221 (6.8), forwards elsewhere 961 (5.3), postcode only 682 (3.8), refused 648
+        (3.6), robots 283, parked 225. Verified by source: both 1 466 of 2 267, OSM
+        1 459 of 2 266, Overture 7 413 of 13 546. No site lost, no verified row lost.
+      - Hand sample of 100 "imprint names another entity" Bremen map rows (10 Opus
+        agents, `h9e/`): operator's own site 32, chain / parent 25, host body 4,
+        unrelated 22, dead 4, undecided 13 → of 87 decided 70 % right site, 25 %
+        unrelated. Rule candidates (right / unrelated / dead accepted): domain carries a
+        name word (`tophit.label_related`) 34 / 4 / 3; host used by ≥ 3 rows 27 / 5 / 0;
+        either of the two 50 / 9 / 3. The wrong ones under "shared host" are portals
+        (`apotheken.de`, `beautinda.de`, `denkmalpflege.bremen.de`). PROPOSED, not
+        built: accept as group when the domain carries a name word or the host serves
+        ≥ 3 rows, with a portal filter; the rest stays undecided.
+      - **Stage 3j `geoextract web chains --scope X [--donors DE] [--dry-run]`
+        (`web/chains.py`)**: chain copies for map rows without a website (named map-only
+        organisation rows, no hand-checked "no website"). A name with ≥ 5 donor rows in
+        ≥ 3 places whose sites agree to ≥ 70 % on one domain that belongs to the name
+        gives that domain to its rows without a site (`website_kind = chain`,
+        `website_relation = group`, `website_source = chain_name`, no imprint verdict);
+        a chain with < 20 donor rows only reaches postal regions (first two digits)
+        where it has a branch. Idempotent. Bremen written: 6 620 rows without a site →
+        **251 rows** (192 chain names, evidence counted in the DE table). Germany dry
+        run only: 798 134 rows → 26 433 rows (dm 950, Edeka 911, Vodafone 640, KiK
+        571 …); sample read by name and domain only.
+      - Backups (Bremen): `*.pre_pass2`, `*.pre_chains`, `*.pre_browser`. Scripts in
+        `~/.claude/jobs/14a91bc8/tmp/r1231/` (`bremen_pass2.sh`, `bremen_browser.sh`,
+        `bremen_after.py` = lost-site check for Bremen; `guard_lost.py` is hard-wired
+        to the DE table). Germany by the Bremen rates (estimates): first imprint pass
+        ≈ 5.5 days, revive ≈ 4 days, browser step ≈ 6 days on this line.
   - **Surface plan** (user goal 2026-12-30: one surface per company, floor area of all
     storeys plus site area, no square metre used twice, later related to energy use;
     ALKIS as later donor): `surface-plan.md` + research report `reports/Company surface

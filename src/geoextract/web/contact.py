@@ -48,7 +48,7 @@ import pandas as pd
 
 from .. import config, paths
 from ..resolve import normalize_name
-from . import ccindex, impressum
+from . import ccindex, impcache, impressum
 from .discover import _registered, name_tokens
 from .hygiene import host_of
 
@@ -189,8 +189,10 @@ def run(data_root: Path, scope: str, industrial_only: bool = True, limit: int | 
     for c in ("website_kind", "website_host", "website_source", "website_relation"):
         if c not in gdf.columns:
             gdf[c] = pd.array([None] * len(gdf), dtype="string")
-    cache_p = impressum.cache_parquet(data_root)
-    cache = pd.read_parquet(cache_p) if cache_p.exists() else pd.DataFrame(columns=["host", "status", "imp_legal_name"])
+    cache = impcache.read(data_root)
+    for c in ("host", "status", "imp_legal_name"):
+        if c not in cache.columns:
+            cache[c] = None
 
     # --- undo an earlier run of these routes (a replaced site comes back) ----------------
     prev = gdf["website_source"].isin(ROUTES)
@@ -274,7 +276,7 @@ def run(data_root: Path, scope: str, industrial_only: bool = True, limit: int | 
             print(f"  {str(gdf.at[i, 'name'])[:44]:44} → {hs}")
         return gdf
     impressum.fetch_hosts(data_root, hosts, workers=workers, tag="contact")
-    recs = {r["host"]: r for r in pd.read_parquet(cache_p).to_dict("records")} if cache_p.exists() else {}
+    recs = {r["host"]: r for r in impcache.read(data_root).to_dict("records")}
 
     def rec_of(host: object) -> dict | None:
         return (recs.get(host) or recs.get(_bare(host))) if isinstance(host, str) else None
@@ -381,8 +383,7 @@ def check_shared(data_root: Path, scope: str, source: str | None = None, workers
         need &= gdf["source"].astype("string").str.contains(source, regex=False).fillna(False)
     rows = gdf.index[need]
     hosts = sorted(set(gdf.loc[rows, "website_host"].astype(str)))
-    cache_p = impressum.cache_parquet(data_root)
-    known = set(pd.read_parquet(cache_p, columns=["host"])["host"]) if cache_p.exists() else set()
+    known = impcache.hosts(data_root)
     print(f"[contact:shared] {scope}: {len(rows)} unchecked rows on shared hosts"
           f"{' in source ' + source if source else ''}, {len(hosts)} hosts, {sum(1 for h in hosts if h not in known)} to fetch")
     if dry_run:

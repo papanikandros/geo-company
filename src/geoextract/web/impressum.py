@@ -45,7 +45,7 @@ import urllib3
 from .. import config, paths
 from ..register.legalform import legal_form_from_name
 from ..resolve import normalize_name
-from . import safefetch
+from . import impcache, safefetch
 from .discover import _GENERIC, _registered, _robots_allows, name_tokens
 from .hygiene import host_of
 
@@ -643,8 +643,7 @@ def _merge_cache(cache: pd.DataFrame, new: list[dict]) -> pd.DataFrame:
 def fetch_hosts(data_root: Path, hosts: list[str], workers: int = 8, tag: str = "impressum") -> dict[str, dict]:
     """Imprint records for ``hosts`` through the shared host cache (fetching only the unknown
     ones); returns host → record."""
-    cache_p = cache_parquet(data_root)
-    cache = pd.read_parquet(cache_p) if cache_p.exists() else pd.DataFrame(columns=["host", "status"])
+    cache = impcache.read(data_root, hosts=hosts)
     known = {r["host"]: r for r in cache.to_dict("records")}
     todo = sorted({h for h in hosts if h not in known})
     if todo:
@@ -661,9 +660,11 @@ def fetch_hosts(data_root: Path, hosts: list[str], workers: int = 8, tag: str = 
         for recs in fetch_many(todo, courts, cities, max(1, workers // 4), prog):
             new.extend(recs)
             if len(new) >= 500:
-                cache = _merge_cache(cache, new); cache.to_parquet(cache_p, index=False); new = []
-        cache = _merge_cache(cache, new)
-        cache.to_parquet(cache_p, index=False)
+                impcache.upsert(data_root, new)
+                cache = _merge_cache(cache, new)
+                new = []
+        impcache.upsert(data_root, new)
+        cache = _merge_cache(cache, new) if new else cache
         known = {r["host"]: r for r in cache.to_dict("records")}
     return {h: known[h] for h in hosts if h in known}
 
@@ -682,8 +683,10 @@ def run(data_root: Path, scope: str, industrial_only: bool = True, limit: int | 
     if limit:
         rows = rows.head(limit)
     hosts = sorted(set(rows["website_host"].astype(str)))
-    cache_p = cache_parquet(data_root)
-    cache = pd.read_parquet(cache_p) if cache_p.exists() else pd.DataFrame(columns=["host", "status", "final_host", "imp_url", "tokens", "postcodes", "text", "checked_at"] + [c for c in EXTRA_COLUMNS if c != "imp_url"])
+    cache = impcache.read(data_root, hosts=hosts)        # only the records of this run's hosts
+    for c in ["host", "status", "final_host", "imp_url", "tokens", "postcodes", "text", "checked_at"] + [c for c in EXTRA_COLUMNS if c != "imp_url"]:
+        if c not in cache.columns:
+            cache[c] = None
     if "text" not in cache.columns:
         cache["text"] = None
     courts, cities = known_courts(data_root), known_cities(data_root)
@@ -695,6 +698,7 @@ def run(data_root: Path, scope: str, industrial_only: bool = True, limit: int | 
                 r.update(extract(r["text"], courts, r["host"], cities))
                 n_re += 1
         cache = pd.DataFrame(recs_re)
+        impcache.upsert(data_root, cache)
         print(f"[impressum] re-extracted {n_re} cached imprints")
     known = {} if refetch else {r["host"]: r for r in cache.to_dict("records")}
     todo = [h for h in hosts if h not in known]
@@ -705,8 +709,8 @@ def run(data_root: Path, scope: str, industrial_only: bool = True, limit: int | 
         nonlocal cache, new
         if not new:
             return
+        impcache.upsert(data_root, new)
         cache = _merge_cache(cache, new)
-        cache.to_parquet(cache_p, index=False)
         new = []
 
     def prog(k: int) -> None:
