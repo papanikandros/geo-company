@@ -1188,7 +1188,28 @@ only, NOTHING written to the merged table yet — the integration needs its own 
         **251 rows** (192 chain names, evidence counted in the DE table). Germany dry
         run only: 798 134 rows → 26 433 rows (dm 950, Edeka 911, Vodafone 640, KiK
         571 …); sample read by name and domain only.
-      - Backups (Bremen): `*.pre_pass2`, `*.pre_chains`, `*.pre_browser`. Scripts in
+      - **Stage 3k `geoextract web kin --scope X [--review FILE] [--dry-run]`
+        (`web/kin.py`, user go 2026-12-30 night)** — the rule for "imprint names another
+        entity" on map rows (given site, verdict `mismatch` / `plz`, organisation):
+        `website_relation = group` when the domain carries a distinctive word of the
+        name (`tophit.label_related`) or another row on the same host shares a
+        distinctive name word (branches of one chain; a portal fails this by itself,
+        "Apotheke" is generic). On the hand sample: 44 right / 4 unrelated / 3 dead
+        accepted, 17 right / 18 unrelated left undecided. Verdict unchanged, an
+        ESTIMATE; idempotent (takes back its claims that no longer pass). Bremen: 1 896
+        rows → 1 092 group, 804 undecided. DE (only the industrial map rows were ever
+        checked): 1 951 rows → 705 group, 1 246 undecided; 79 older group claims on such
+        rows did not pass and were taken back (site kept, relation empty).
+      - Chain copies written to the DE table 2026-12-31: 26 433 rows (2 500 chain names).
+        Backup `companies_merged_DE_*.pre_chains.parquet` (also before the kin rule).
+      - Counted 2026-12-31 (`r1231/overview_kinds.py`): named rows 3 452 015 =
+        organisation 3 232 084, object 100 568, unclear 119 363 (96 981 without any
+        category, 14 238 holiday flats). Named rows with an own site never
+        imprint-checked: organisation 1 839 064 rows / 1 460 610 hosts, unclear 72 447 /
+        68 403, object 12 266 / 10 201. `web impressum --all` has NO `entity_kind`
+        filter yet — a switch for "organisations only" is proposed, not built; it would
+        skip 62 527 hosts.
+      - Backups (Bremen): `*.pre_pass2`, `*.pre_chains`, `*.pre_browser`, `*.pre_kin2`. Scripts in
         `~/.claude/jobs/14a91bc8/tmp/r1231/` (`bremen_pass2.sh`, `bremen_browser.sh`,
         `bremen_after.py` = lost-site check for Bremen; `guard_lost.py` is hard-wired
         to the DE table). Germany by the Bremen rates (estimates): first imprint pass

@@ -148,7 +148,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_web_ch.add_argument("--review", default=None, help="write the accepted chain names to this csv file")
     p_web_ch.add_argument("--dry-run", action="store_true", help="plan and list, no table write")
     p_web_ch.add_argument("--data-dir", default=None)
-    p_web_sb = web_sub.add_parser("siblings", help="stage 3f: websites from rows with the same name or the same brand "
+    p_web_kn = web_sub.add_parser("kin", help="stage 3k: map rows whose imprint names another entity — group site when "
+                                              "the domain or another row on the host carries the name (no network)")
+    p_web_kn.add_argument("--scope", default="bremen", help='state (name/code) or "DE"')
+    p_web_kn.add_argument("--review", default=None, help="write every judged row to this csv file")
+    p_web_kn.add_argument("--dry-run", action="store_true", help="count and list, no table write")
+    p_web_kn.add_argument("--data-dir", default=None)
+    p_web_sb =web_sub.add_parser("siblings", help="stage 3f: websites from rows with the same name or the same brand "
                                                    "word (no network)")
     p_web_sb.add_argument("--scope", default="bremen", help='state (name/code) or "DE"')
     p_web_sb.add_argument("--source", default=None, help="only rows whose source names this dataset, e.g. abwaerme")
@@ -359,6 +365,15 @@ def main(argv: list[str] | None = None) -> int:
                         workers=args.workers, browser=not args.no_browser, browser_workers=args.browser_workers,
                         fetch=not args.no_fetch, dry_run=args.dry_run, archive=not args.no_archive,
                         static=not args.no_static, group=not args.no_group)
+        return 0
+    if args.command == "web" and args.web_cmd == "kin":
+        from pathlib import Path as _Path
+
+        from . import config as _config
+        from . import paths as _paths
+        from .web import kin as web_kin
+        web_kin.run(_paths.data_root(args.data_dir), _config.scope_name(args.scope), dry_run=args.dry_run,
+                    review=_Path(args.review) if args.review else None)
         return 0
     if args.command == "web" and args.web_cmd == "chains":
         from pathlib import Path as _Path
