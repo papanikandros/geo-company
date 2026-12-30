@@ -61,6 +61,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_reg_fc.add_argument("--sources", default="mastr,abwaerme", help="datasets whose rows are classified; all = every named row")
     p_reg_fc.add_argument("--dry-run", action="store_true", help="count only, no write")
     _add_common(p_reg_fc)
+    p_reg_ek = reg_sub.add_parser("kinds", help="kind of every row: organisation / object / unclear, from the datasets, "
+                                                "the legal form, a register match and the category")
+    p_reg_ek.add_argument("--scope", default="bremen", help='state (name/code) or "DE"')
+    p_reg_ek.add_argument("--dry-run", action="store_true", help="count only, no write")
+    _add_common(p_reg_ek)
 
     p_raw = sub.add_parser("raw", help="verbatim source records behind the map entities (rawrecords.py)")
     raw_sub = p_raw.add_subparsers(dest="raw_cmd", required=True)
@@ -291,6 +296,12 @@ def main(argv: list[str] | None = None) -> int:
         from .register import reconcile as register_reconcile
         slugs = _config.resolve_states(args.scope if args.scope != "DE" else "all")
         register_reconcile.reconcile(_paths.data_root(args.data_dir), _config.scope_name(args.scope), slugs)
+        return 0
+    if args.command == "register" and args.register_cmd == "kinds":
+        from . import config as _config
+        from . import paths as _paths
+        from .register import entitykind
+        entitykind.run(_paths.data_root(args.data_dir), _config.scope_name(args.scope), dry_run=args.dry_run)
         return 0
     if args.command == "register" and args.register_cmd == "forms":
         from . import config as _config

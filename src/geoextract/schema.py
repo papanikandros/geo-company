@@ -80,6 +80,11 @@ COMPANY_COLUMNS: dict[str, tuple[str, bool, str]] = {
                                          "organisations = the first four — 2026-12-27"),
     "legal_form_class_source": ("string", True, "where the class comes from: legal_form (the row's legal form) | legal_name "
                                                 "(ending of the legal name) | name (ending of the display name)"),
+    "entity_kind": ("string", True, "what stands behind the row: organisation (anything that employs people: company, "
+                                    "shop, practice, school, authority) | object (substation, tank, monument, parcel "
+                                    "locker …) | unclear (holiday flats, rows without a category) — 2026-12-30"),
+    "entity_kind_source": ("string", True, "rule that decided the kind: dataset (a register dataset among the sources) | "
+                                           "legal_form | register (commercial-register match) | category"),
 }
 
 CONTRACT_ORDER = list(COMPANY_COLUMNS)

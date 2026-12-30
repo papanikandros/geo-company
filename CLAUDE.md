@@ -1042,6 +1042,48 @@ only, NOTHING written to the merged table yet — the integration needs its own 
     domain guessing, Common Crawl, free search for the register-backed subset. Never
     run: second imprint pass, revive, top-hit stage, siblings, settle, judgement, hand
     checks, paid search.
+  - **Map sources (OSM / Overture): goal and first steps, 2026-12-30 evening (user
+    decisions + go; DE and Bremen tables written, NOT on badserver1).** Goal: every named
+    LOCATION of an organisation (anything that employs people and uses energy; no
+    industrial filter — the NACE step decides that later) ends with a settled website
+    answer, by the same tiers as the register datasets. Free search only; companies of
+    the commercial register without a map entry come later. Plan of six steps:
+    `~/.claude/plans/6a4b98c9-80b5-4ca8-8ddc-e43d95d49344-drafts/plan-for-review.md`.
+    - Step 1 DONE: `geoextract register kinds --scope DE` (`register/entitykind.py`),
+      contract columns `entity_kind` (organisation | object | unclear) +
+      `entity_kind_source` (dataset | legal_form | register | category). A register
+      dataset among the sources, an organisation's legal form or a register match →
+      organisation; category in `OBJECT_SUBTYPES` (substation, generator, tank, silo,
+      charging point, ATM, parcel locker, station, monument, park …) → object; holiday
+      flats, castles, rows without a category → unclear. DE: organisation 3 313 658 rows
+      (named 3 232 084), object 708 241 (named 100 568), unclear 119 363. Run it after
+      `register forms`. Map-only named rows 3.34 million: legal form known 0.66 million,
+      trade names 2.67 million; site given by the source and never checked 1.83 million
+      organisation rows; no website 798 134.
+    - Step 2 DONE (hand sample, 200 given sites opened by Opus agents, `h8g/`): of 161
+      decided — own 67 %, chain / parent 14 %, dead 12 %, wrong 4 %, social-media or
+      portal page 3 %; 39 undecided (site refused the fetch). Right: OSM 85 %, both
+      96 %, Overture 72 %. A given site is NOT settled by itself. One given address
+      carried a query string asking for `/proc/self/environ` (an attack string someone
+      put into the source data) — given addresses are data, never to be trusted.
+    - Step 3 trial DONE on Bremen (`web impressum --scope bremen --all --workers 16`):
+      12 479 hosts in 66 min (3.2 hosts per second). Map-only organisation rows with an
+      own site (18 079): **imprint-verified 50.5 %** (name + postcode 31.9, name 18.6),
+      dead 17.5 % (partly transient — the revive route follows), no imprint page 9.7,
+      imprint names another entity 6.2 (+ 3.6 postcode only), forwards elsewhere 5.0,
+      refused 6.2, parked 1.2. Rows with a legal name 4 217 → 10 297, register number on
+      5 471. Germany by the same rate: ≈ 1.5 million hosts → ≈ 5.5 days of fetching, and
+      the imprint cache (one parquet file read and written whole, + 36 MB for Bremen)
+      would grow by ≈ 4.4 GB — it must be split into parts before the Germany run.
+    - Paid-search SAMPLE (1 997 Serper credits, ≈ 26 800 left; `serper_targets_map.csv`,
+      judged by a dry run of `web tophit` on a small side table `mapsample`): of 1 927
+      names without a website 297 accepted (15.4 %) — imprint 67 (3.5 %), title 97,
+      site mention 133; with a legal form 23 %, trade names 14.5 %; 1 311 names had an
+      own-looking hit in the first three places.
+    - Not built, each needs a go: split imprint cache + Germany imprint run; the rule
+      for "imprint names another entity" on map rows; revive + second imprint pass for
+      map rows; chain copies (`web siblings` for osm / overture); free-search plan for
+      the rows without a site.
   - **Surface plan** (user goal 2026-12-30: one surface per company, floor area of all
     storeys plus site area, no square metre used twice, later related to energy use;
     ALKIS as later donor): `surface-plan.md` + research report `reports/Company surface
