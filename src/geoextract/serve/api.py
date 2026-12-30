@@ -338,6 +338,26 @@ def _geojson(cols: list[str], data: list[tuple]) -> dict:
     return {"type": "FeatureCollection", "features": feats}
 
 
+# Content-Security-Policy of the map page: the browser loads scripts only from this server and the
+# one library host, and connects only to this server and the base-map tiles. The table holds text
+# from open data; should a value ever slip past the page's escaping, it still cannot load or run
+# anything foreign. Styles keep 'unsafe-inline' (the cards use style attributes).
+PAGE_CSP = "; ".join((
+    "default-src 'self'",
+    "script-src 'self' https://cdn.jsdelivr.net",
+    "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net",
+    "img-src 'self' data: blob: https://tile.openstreetmap.org",
+    "connect-src 'self' https://tile.openstreetmap.org",
+    "worker-src 'self' blob:",
+    "child-src blob:",
+    "font-src 'self' data:",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+))
+
+
 def create_app(version_dir: Path) -> FastAPI:
     store = Store(version_dir)
     app = FastAPI(title="geoextract", version=store.manifest["version"],
@@ -416,6 +436,11 @@ def create_app(version_dir: Path) -> FastAPI:
         resp = await call_next(request)
         resp.headers["X-Query-Ms"] = f"{1000 * (time.perf_counter() - t0):.1f}"
         path = request.url.path
+        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        resp.headers.setdefault("X-Frame-Options", "DENY")
+        if path == "/":
+            resp.headers.setdefault("Content-Security-Policy", PAGE_CSP)
         if resp.headers.get("Cache-Control") == "no-store":
             return resp          # a refusal of the login gate: never stored, whatever the path
         if path == "/" or path.startswith(("/static/", "/v1/")):

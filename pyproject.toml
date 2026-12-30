@@ -20,6 +20,7 @@ dependencies = [
     "splink>=4.0.17",
     "scikit-learn>=1.9.0",
     "joblib>=1.5.3",
+    "urllib3>=2.8.1",
 ]
 
 [project.optional-dependencies]

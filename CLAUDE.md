@@ -1118,9 +1118,18 @@ only, NOTHING written to the merged table yet — the integration needs its own 
       requested by earlier runs — typical scanner leftovers a search engine indexed,
       answered like a normal page. One earlier redirect led our fetcher to 127.0.0.1
       (annette-lampen.de). Research report: `reports/Safe URL fetching for crawlers.md`.
-      Still open (each needs a go): `urllib3` 2.7.0 → ≥ 2.8.1 (ten advisories in 2026,
-      mostly decompression); integrity hashes + Content-Security-Policy for the map
-      page; never run the browser stage as root on badserver1; blocklist of known
+      Done the same evening (user go): `urllib3` 2.7.0 → 2.8.1 (`pyproject.toml` floor
+      `urllib3>=2.8.1`; the research counted ten advisories in 2026, mostly
+      decompression); map page: `integrity` (sha384) + `crossorigin` on the three files
+      from cdn.jsdelivr.net — a new library version needs new values — and the API
+      sends `Content-Security-Policy` for `/` (`api.PAGE_CSP`: scripts only from this
+      server and the library host, connections only to this server and the base-map
+      tiles) plus `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy` on
+      every answer. Checked in Chrome on the local Bremen map: libraries load, no
+      policy violation. A new outside address in the page (other base map, another
+      library host) must be added to `PAGE_CSP` or the browser blocks it. Not on
+      badserver1 until the commit is pulled and the image rebuilt.
+      Still open (each needs a go): never run the browser stage as root on badserver1; blocklist of known
       malware hosts (licences depend on non-commercial use); formula-safe Excel
       exports; language-model agents that read pages get no shell and no secrets.
     - Not built, each needs a go: split imprint cache + Germany imprint run; the rule
