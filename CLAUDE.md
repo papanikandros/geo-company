@@ -998,6 +998,56 @@ only, NOTHING written to the merged table yet — the integration needs its own 
     all datasets; hand check of the ≈ 300 open IED plant names (landfills, heating
     plants → operator's site); grounds surface from OSM buildings and site polygons
     (Bremen measurement: rows with a surface 50.7 % → ≈ 83 %; `r1230/surface_bremen.py`).
+- **Imprint fetcher fixes + IED plant hand check, 2026-12-30 afternoon (user go; ON
+  badserver1: served version rebuilt, pushed, API restarted, four live rows checked).**
+  - CORRECTION of the note above: the imprint stage DID try plain http after a
+    certificate error. The 105 "newly readable" hosts had the cache status
+    `no_impressum` — their home page was a hoster's default page. Three real faults were
+    found and fixed in `web/impressum.py` (shared by every stage and dataset):
+    (1) `decode`: UTF-8 first — a server that sends no charset made `requests` assume
+    Latin-1, so every umlaut became two wrong letters and the name could not match
+    (7.8 % of the cached imprint texts); `repair_cache` puts the cached texts right
+    without network (5 176 repaired; `web recheck` calls it on every run).
+    (2) `placeholder`: default pages of hosters / web servers (IONOS "Diese Domain ist
+    bereits registriert", Plesk, nginx, one.com, webgo, Alfahosting …) → status `parked`;
+    a company's own "under construction" page with its address is not one. `web recheck`
+    writes `no_impressum → parked`.
+    (3) last fetch try without the certificate check when https and http both fail
+    (3 % of 400 hosts cached as dead answered only that way; 32 % answered normally —
+    "dead" is often transient). Tests: `tests/test_web_impressum_fetch.py`.
+  - Applied to MaStR, PfA, IED and association rows (`web hunt --routes revive` on 1 691
+    dead hosts, 63 min: 525 alive again, 131 rows verified; `web recheck --no-browser
+    --no-archive` per dataset: ≈ 53 rows verified, 112 → parked). NOT applied to the
+    OSM / Overture rows: `web recheck` turns every `mismatch` / `plz` row into a group
+    site, which was never decided for those datasets.
+  - Hand check of the open IED plant names without a legal form (357 names outside
+    livestock; 24 Opus subagents, each row with its six cached Google hits, so no search
+    budget was needed): own 33, group 271, no website 8, unclear 44. Written only when a
+    page was read (234 of 331; 98 by search result only stay open) and an independent
+    fetch of that page found the town, postcode or a name word (224 of 234 pages
+    answered, 216 carried one): **276 names written** together with the decided rows of
+    the morning sample (194 group, 28 own, 54 no website). Files `h7i/`, `r1231/`.
+  - **Numbers:** MaStR 58 477 names → settled 45 274 (77.4 %), verified 24 012 (was
+    23 951), open 13 203 (not confirmed 996). IED 8 558 → **settled 5 988 (70.0 %, was
+    67.2 %)**, verified 3 109, hand check own 35 / group 208, no website exists 53,
+    presumed 764, open 2 570 (no website 2 356). Backups `*.pre_fetchfix`, `*.pre_hand7`,
+    `web/impressum_cache.pre_fetchfix.parquet`.
+  - **OSM / Overture rows (no register dataset): website state, counted 2026-12-30.**
+    3.34 million named rows; a website given by the source on 2.46 million, of which
+    2.34 million (≈ 1.52 million hosts) were NEVER imprint-checked — the imprint stage
+    ran on industrial rows only. Named industrial rows 122 836: imprint-verified 41 588
+    (33.9 %), checked but not confirmed 22 134, dead / parked / forwards 10 560, never
+    checked 4 832, group 730, no website 42 992 (36 299 OSM-only, mostly names without
+    a legal form). Stages run on them: imprint (industrial), contact data (`--all`),
+    domain guessing, Common Crawl, free search for the register-backed subset. Never
+    run: second imprint pass, revive, top-hit stage, siblings, settle, judgement, hand
+    checks, paid search.
+  - **Surface plan** (user goal 2026-12-30: one surface per company, floor area of all
+    storeys plus site area, no square metre used twice, later related to energy use;
+    ALKIS as later donor): `surface-plan.md` + research report `reports/Company surface
+    allocation Germany.md`. Bremen measurement: zone surfaces summed over rows 3 030 km²
+    against 52 km² real; only 38 % of rows in a building are alone in it. Nothing built;
+    seven open questions for the user are in the plan.
 
 Other core fields:
 

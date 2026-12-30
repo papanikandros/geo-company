@@ -100,17 +100,24 @@ def soft_name(rec: dict, name: object, compact: tuple[str, str] | None = None) -
 
 # --- better finder ---------------------------------------------------------------------------
 
-def _get(session: requests.Session, url: str, limit: int = BIG_PAGE) -> tuple[str, str, int] | None:
+def _get(session: requests.Session, url: str, limit: int = BIG_PAGE, verify: bool = True) -> tuple[str, str, int] | None:
     try:
-        r = session.get(url, timeout=12, stream=True, allow_redirects=True, headers={"User-Agent": impressum.USER_AGENT})
+        r = session.get(url, timeout=12, stream=True, allow_redirects=True, headers={"User-Agent": impressum.USER_AGENT},
+                        verify=verify)
         raw = b""
         for chunk in r.iter_content(65_536):
             raw += chunk
             if len(raw) >= limit:
                 break
-        return r.url, raw.decode(r.encoding or "utf-8", errors="replace"), r.status_code
+        return r.url, impressum.decode(raw, r.encoding), r.status_code
     except requests.RequestException:
         return None
+
+
+def _parked(host: str, final_url: str) -> dict:
+    """Cache record of a host whose home page is a hoster's default page."""
+    return {"host": host, "status": "parked", "final_host": host_of(final_url) or host, "imp_url": None, "tokens": [],
+            "postcodes": [], "text": None}
 
 
 def _is_imprint(text: str) -> bool:
@@ -130,22 +137,24 @@ def _record(host: str, final_url: str, imprint_text: str, imprint_url: str, cour
 def find_static(session: requests.Session, host: str, courts=None, cities=None) -> dict | None:
     """Imprint of ``host`` with the plain fetcher, looking harder: the whole home page (the
     footer of a large page lies beyond the first pass's 300 KB), then the usual paths."""
-    home = None
-    for scheme in ("https", "http"):
-        got = _get(session, f"{scheme}://{host}/")
+    home, verify = None, True
+    for scheme, check in (("https", True), ("http", True), ("https", False)):   # last: certificate not checked
+        got = _get(session, f"{scheme}://{host}/", verify=check)
         if got and got[2] < 400:
-            home = got
+            home, verify = got, check
             break
     if home is None:
         return None
     final_url, html, _ = home
+    if impressum.placeholder(impressum.page_text(html)):
+        return _parked(host, final_url)
     base = f"{urlsplit(final_url).scheme}://{urlsplit(final_url).netloc}"
     urls = impressum.imprint_links(html, final_url)[:3]
     urls += [base + p for p in IMPRINT_PATHS if base + p not in urls]
     for k, url in enumerate(urls[:9]):
         if k:
             time.sleep(0.5)                  # at most two requests a second to one site
-        got = _get(session, url, 600_000)
+        got = _get(session, url, 600_000, verify)
         if not got or got[2] >= 400 or got[1].lstrip().startswith("%PDF"):
             continue
         if _registered(host_of(got[0]) or "") != _registered(host_of(final_url) or ""):
@@ -330,6 +339,12 @@ def run(data_root: Path, scope: str, source: str | None = None, workers: int = 1
             AND website_host IS NOT NULL AND name IS NOT NULL AND website_verified IN ({verdicts}){like}""").fetchall()
     cache_p = impressum.cache_parquet(data_root)
     cache = pd.read_parquet(cache_p)
+    courts, cities = impressum.known_courts(data_root), impressum.known_cities(data_root)
+    if not dry_run:
+        cache, fixed = impressum.repair_cache(cache, courts, cities)
+        if fixed:
+            cache.to_parquet(cache_p, index=False)
+            print(f"[recheck] {len(fixed)} cached imprint texts decoded again (UTF-8 read as Latin-1)")
     recs = {r["host"]: r for r in cache.to_dict("records")}
     hosts = sorted({h for h, _ in pre})
     status = {h: (recs.get(h) or {}).get("status") for h in hosts}
@@ -345,7 +360,6 @@ def run(data_root: Path, scope: str, source: str | None = None, workers: int = 1
         return pd.DataFrame()
     new: dict[str, dict] = {}
     if fetch:
-        courts, cities = impressum.known_courts(data_root), impressum.known_cities(data_root)
         session = requests.Session()
 
         def one_static(h):
@@ -399,6 +413,11 @@ def run(data_root: Path, scope: str, source: str | None = None, workers: int = 1
     for i in rows:
         host = gdf.at[i, "website_host"]
         rec = recs.get(host)
+        if rec is not None and rec.get("status") == "parked" and gdf.at[i, "website_verified"] == "no_impressum":
+            gdf.at[i, "website_verified"] = "parked"     # a hoster's default page: registered domain, no website
+            gdf.at[i, "website_verified_at"] = today
+            stats["no_impressum → parked"] = stats.get("no_impressum → parked", 0) + 1
+            continue
         if rec is None or rec.get("status") not in impressum.OK_STATUS:
             continue
         name, old = gdf.at[i, "name"], gdf.at[i, "website_verified"]
