@@ -391,15 +391,20 @@ def run(data_root: Path, scope: str, source: str = "mastr", routes: tuple[str, .
         good = good.assign(reg=good["website_host"].map(lambda h: _registered(contact._bare(h) or "")), name=good["name"].str.strip())
         site_of = good.groupby("name")["reg"].agg(lambda s: s.iloc[0] if s.nunique() == 1 else None).dropna().to_dict()
         url_of = good.drop_duplicates("reg").set_index("reg")["website"].to_dict()
-        cache = impcache.read(data_root, columns=["host", "text"]).dropna(subset=["text"])
-        cache["reg"] = cache["host"].map(lambda h: _registered(contact._bare(h) or ""))
         wanted = set(site_of.values())
-        text = cache[cache["reg"].isin(wanted)].groupby("reg")["text"].agg(" ".join).to_dict()
+        # hosts first (no texts), then the texts of the wanted domains only
+        names_ = impcache.read(data_root, columns=["host"])
+        names_["reg"] = names_["host"].map(lambda h: _registered(contact._bare(h) or ""))
+        names_ = names_[names_["reg"].isin(wanted)]
+        cache = impcache.read(data_root, hosts=set(names_["host"]), columns=["host", "text"]).dropna(subset=["text"])
+        cache = cache.merge(names_, on="host")
+        text = cache.groupby("reg")["text"].agg(" ".join).to_dict()
         for n, reg in plan_seat(ops, site_of, open_names - set(web), text).items():
             web[n] = (url_of.get(reg, f"https://{reg}"), "group", "seat")
     cand_of: dict[str, str] = {}
     if "seat_wide" in routes:
-        wide = impcache.read(data_root)
+        # the wide route searches every imprint text; only its five columns are loaded
+        wide = impcache.read(data_root, columns=["host", "text", "imp_street", "imp_plz", "imp_legal_name"])
         wide = wide.reindex(columns=["host", "text", "imp_street", "imp_plz", "imp_legal_name"]).dropna(subset=["text"])
         wide["reg"] = wide["host"].map(lambda h: _registered(contact._bare(h) or ""))
         from . import search

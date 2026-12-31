@@ -189,7 +189,8 @@ def run(data_root: Path, scope: str, industrial_only: bool = True, limit: int | 
     for c in ("website_kind", "website_host", "website_source", "website_relation"):
         if c not in gdf.columns:
             gdf[c] = pd.array([None] * len(gdf), dtype="string")
-    cache = impcache.read(data_root)
+    # only the three columns the planning needs: the imprint texts stay on disk (cache in parts, 2026-12-31)
+    cache = impcache.read(data_root, columns=["status", "imp_legal_name"])
     for c in ("host", "status", "imp_legal_name"):
         if c not in cache.columns:
             cache[c] = None
@@ -204,7 +205,7 @@ def run(data_root: Path, scope: str, industrial_only: bool = True, limit: int | 
         for c in ["website", "website_host", "website_kind", "website_source", "website_verified", "website_verified_at",
                   "legal_name", "website_replaced", "website_replaced_source"] + impressum.EXTRA_COLUMNS:
             gdf.loc[prev, c] = pd.NA
-        by_host = {r["host"]: r for r in cache[cache["host"].isin({host_of(u) for u, _ in restore.values()})].to_dict("records")}
+        by_host = {r["host"]: r for r in impcache.read(data_root, hosts={host_of(u) for u, _ in restore.values()}).to_dict("records")}
         for i, (url, src) in restore.items():
             h = host_of(url)
             gdf.at[i, "website"], gdf.at[i, "website_host"], gdf.at[i, "website_kind"] = url, h, "own"
@@ -276,7 +277,10 @@ def run(data_root: Path, scope: str, industrial_only: bool = True, limit: int | 
             print(f"  {str(gdf.at[i, 'name'])[:44]:44} → {hs}")
         return gdf
     impressum.fetch_hosts(data_root, hosts, workers=workers, tag="contact")
-    recs = {r["host"]: r for r in impcache.read(data_root).to_dict("records")}
+    # full records only for the hosts this run can look at: the candidates and the present sites of their rows
+    wanted = set(hosts) | {h for h in gdf.loc[list(cand), "website_host"] if isinstance(h, str)}
+    wanted |= {b for b in map(_bare, wanted) if isinstance(b, str)}
+    recs = {r["host"]: r for r in impcache.read(data_root, hosts=wanted).to_dict("records")}
 
     def rec_of(host: object) -> dict | None:
         return (recs.get(host) or recs.get(_bare(host))) if isinstance(host, str) else None

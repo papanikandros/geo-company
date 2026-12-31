@@ -1209,6 +1209,35 @@ only, NOTHING written to the merged table yet — the integration needs its own 
         68 403, object 12 266 / 10 201. `web impressum --all` has NO `entity_kind`
         filter yet — a switch for "organisations only" is proposed, not built; it would
         skip 62 527 hosts.
+      - **Before the Germany run, 2026-12-31 (user go):** `web impressum --organisations`
+        (`impressum.run(kinds=("organisation",))`): only rows of entity kind
+        organisation — user rule: NO imprint check on objects, places or unclear rows.
+        ALWAYS pass it for the map sources (Bremen: 921 of 19 367 own-website rows left
+        out). The imprint run no longer holds the imprint texts in memory (verdicts
+        need the extracted fields only; checked: 0 of 2 903 verdicts differ). Narrowed
+        cache reads: contact (three columns for planning, full records only for its
+        candidate hosts), hunt (a run of the revive route alone reads only its hosts),
+        settle `seat` (texts of the wanted domains only), `seat_wide` (five columns —
+        still every text). Not narrowed: hunt routes `email`, `imprint_text`, `guess`.
+      - Hand sample of 200 (10 Opus agents, ≈ 1.1 million tokens, `h10/`): the 96 981
+        named Overture rows WITHOUT any category (kind `unclear`, 84 453 with a site) —
+        94 of 100 are organisations (insurance agents, lawyers, craftsmen, clubs), 4
+        places, 2 undecided; their sites: own 52, operator / insurer 6, unrelated 6,
+        dead 12, not opened 17, none 7. The 4 986 map-only `power` rows of kind
+        organisation — 72 of 100 are plants without staff (OSM `power=plant` 56 of 58,
+        substations 6 of 6, Allego charging points), 27 organisations (Overture
+        utilities and energy companies 22 of 32). The 53 353 "power" rows without a
+        subtype are all MaStR rows, not map rows.
+      - **Kind rule changed 2026-12-31 (user go; `register/entitykind.py`, applied to
+        Bremen and DE):** a row without any category is an organisation, unless its
+        name is a holiday flat (`HOLIDAY_NAME_RE`: Ferienwohnung, Ferienhaus, FeWo,
+        Whg) → unclear; a `power=plant` row from OpenStreetMap alone is an object (a
+        legal form, a register match or an Overture entry keeps it an organisation —
+        known loss: a few large staffed power stations). DE named rows: organisation
+        3 232 084 → 3 325 533, object 100 568 → 103 130, unclear 119 363 → 23 352.
+        Imprint run with `--organisations`: 1 895 476 never-checked rows on
+        **1 503 731 hosts**; 19 406 hosts sit only on object / unclear rows and are
+        skipped. Backup `companies_merged_DE_*.pre_kinds2.parquet`.
       - Backups (Bremen): `*.pre_pass2`, `*.pre_chains`, `*.pre_browser`, `*.pre_kin2`. Scripts in
         `~/.claude/jobs/14a91bc8/tmp/r1231/` (`bremen_pass2.sh`, `bremen_browser.sh`,
         `bremen_after.py` = lost-site check for Bremen; `guard_lost.py` is hard-wired

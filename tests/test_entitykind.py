@@ -16,7 +16,11 @@ def test_classify_rules():
         (None, "osm", "amenity", "recycling", None, None, "object", "category"),
         ("Wertstoffhof Süd", "osm", "amenity", "recycling", "unknown", None, "unclear", "category"),
         ("Ferienwohnung Meerblick", "overture", "amenity", "holiday_rental_home", "unknown", None, "unclear", "category"),
-        ("Irgendwas", "overture", None, None, "unknown", None, "unclear", "category"),
+        ("Daniel Ennever Rechtsanwalt", "overture", None, None, "unknown", None, "organisation", "category"),
+        ("Rosenberg 2 Whg 29 1OG", "overture", None, None, "unknown", None, "unclear", "category"),
+        ("Solarpark Gefell", "osm", "power", "plant", "unknown", None, "object", "category"),
+        ("Bema Biogas GmbH", "osm", "power", "plant", "private", None, "organisation", "legal_form"),
+        ("Heizkraftwerk Nord", "osm+overture", "power", "plant", "unknown", None, "organisation", "category"),
         ("St. Marien", "overture", "amenity", "church_cathedral", "unknown", None, "organisation", "category"),
         ("WEG Hauptstr. 1", "osm", "office", "company", "community", None, "organisation", "category"),
     ]

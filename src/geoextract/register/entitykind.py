@@ -12,8 +12,14 @@ authority. A substation, a storage tank, a monument or a parcel locker is an ``o
   category is none of the lists below
 * ``object``       — the category names a thing or a place without staff of its own
   (``OBJECT_SUBTYPES``); an unnamed recycling point is a container
-* ``unclear``      — holiday flats, apartments, castles, a named recycling point, and rows
-  without any category
+* ``unclear``      — holiday flats, apartments, castles, a named recycling point
+
+Two rules from the hand sample of 2026-12-31 (200 rows): a named row WITHOUT any category
+(Overture delivers insurance agents, lawyers, craftsmen, clubs that way) is an organisation
+— 94 of 100; only a holiday-flat name ("Ferienwohnung …", "Whg 29") keeps it unclear. A
+power plant that comes from OpenStreetMap alone (``power=plant``: "Solarpark Gefell",
+"Biogasanlage Penkun") is an object — 56 of 58 have no staff of their own; a legal form in
+the name, a register match or an Overture entry keeps it an organisation.
 
 ``entity_kind_source`` says which rule decided: ``dataset`` | ``legal_form`` | ``register`` |
 ``category``. The kind does not depend on the row having a name; the website stages take
@@ -21,6 +27,7 @@ named ``organisation`` rows. No network, no table besides the merged one.
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pandas as pd
@@ -49,6 +56,8 @@ OBJECT_SUBTYPES = frozenset({
 UNCLEAR_SUBTYPES = frozenset({"holiday_rental_home", "service_apartments", "condominium", "apartments", "castle",
                               "vacation_rental_agents", "rv_park"})
 
+HOLIDAY_NAME_RE = re.compile(r"(?i)\b(?:ferienwohnung|ferienhaus|ferienhäuser|ferienwohnungen|fewo|whg\.?|wohnung)\b")
+
 
 def classify(frame: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
     """(kind, source) per row of ``frame`` (needs ``source``, ``name``, ``business_type``,
@@ -59,8 +68,11 @@ def classify(frame: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
     sub = frame["business_subtype"].astype("string").fillna("")
     typ = frame["business_type"].astype("string").fillna("")
     named = frame["name"].notna()
-    obj = sub.isin(OBJECT_SUBTYPES) | ((sub == "recycling") & ~named)
-    unclear = sub.isin(UNCLEAR_SUBTYPES) | ((sub == "recycling") & named) | ((sub == "") & (typ == ""))
+    src = frame["source"].astype("string").fillna("")
+    osm_plant = (typ == "power") & (sub == "plant") & ~src.str.contains("overture", regex=False)
+    obj = sub.isin(OBJECT_SUBTYPES) | ((sub == "recycling") & ~named) | osm_plant
+    flat = (sub == "") & (typ == "") & frame["name"].astype("string").str.contains(HOLIDAY_NAME_RE).fillna(False)
+    unclear = sub.isin(UNCLEAR_SUBTYPES) | ((sub == "recycling") & named) | flat
     kind[unclear] = "unclear"
     kind[obj] = "object"
     if "hr_id" in frame.columns:
@@ -69,7 +81,6 @@ def classify(frame: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
     if "legal_form_class" in frame.columns:
         form = frame["legal_form_class"].astype("string").isin(ORGANISATION).fillna(False)
         kind[form], why[form] = "organisation", "legal_form"
-    src = frame["source"].astype("string").fillna("")
     data = pd.Series(False, index=frame.index)
     for s in REGISTER_DATASETS:
         data |= src.str.contains(s, regex=False)
@@ -101,4 +112,4 @@ def run(data_root: Path, scope: str, dry_run: bool = False) -> pd.DataFrame:
     return gdf
 
 
-__all__ = ["KINDS", "OBJECT_SUBTYPES", "REGISTER_DATASETS", "UNCLEAR_SUBTYPES", "apply", "classify", "run"]
+__all__ = ["HOLIDAY_NAME_RE", "KINDS", "OBJECT_SUBTYPES", "REGISTER_DATASETS", "UNCLEAR_SUBTYPES", "apply", "classify", "run"]

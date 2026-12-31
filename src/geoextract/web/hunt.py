@@ -233,8 +233,16 @@ def run(data_root: Path, scope: str, sources: list[str], wz_only: bool = True, r
     static = set(config.WEBSITE_MAIL_PROVIDER_HOSTS) | config.WEBSITE_DIRECTORY_HOSTS | config.WEBSITE_SOCIAL_HOSTS
     dom = dom[dom.notna() & ~dom.map(lambda d: isinstance(d, str) and (d in static or _registered(d) in static))]
 
+    # a run of the revive route alone (the map sources, 1.5 million hosts in the cache) reads only the
+    # records of its own hosts; the other routes search the whole cache
+    only: set[str] | None = None
+    if set(routes) <= {"revive"}:
+        only = {h for h in gdf.loc[need & gdf["website_host"].notna() & gdf["website_verified"].isin(["dead", "error"]), "website_host"]
+                if isinstance(h, str)}
+        only |= {b for b in map(contact._bare, only) if isinstance(b, str)}
+
     def load() -> dict[str, dict]:
-        return {r["host"]: r for r in impcache.read(data_root).to_dict("records")}
+        return {r["host"]: r for r in impcache.read(data_root, hosts=only).to_dict("records")}
 
     # --- revive ----------------------------------------------------------------------------
     if "revive" in routes and not dry_run:

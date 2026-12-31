@@ -670,7 +670,10 @@ def fetch_hosts(data_root: Path, hosts: list[str], workers: int = 8, tag: str = 
 
 
 def run(data_root: Path, scope: str, industrial_only: bool = True, limit: int | None = None,
-        workers: int = 8, refetch: bool = False, reextract: bool = False) -> pd.DataFrame:
+        workers: int = 8, refetch: bool = False, reextract: bool = False,
+        kinds: tuple[str, ...] | None = None) -> pd.DataFrame:
+    """``kinds``: only rows whose `entity_kind` is one of these (("organisation",) = no objects, no places,
+    no unclear rows — user rule 2026-12-31 for the map sources). None = no filter."""
     import geopandas as gpd
 
     from .. import export
@@ -679,11 +682,21 @@ def run(data_root: Path, scope: str, industrial_only: bool = True, limit: int | 
     need = (gdf["website_kind"] == "own") & gdf["website_host"].notna() & gdf["name"].notna()
     if industrial_only:
         need &= gdf["is_industrial"].fillna(False)
+    if kinds:
+        if "entity_kind" not in gdf.columns:
+            raise RuntimeError("no entity_kind column — run `geoextract register kinds` first")
+        skipped = need & ~gdf["entity_kind"].isin(kinds).fillna(False)
+        need &= ~skipped
+        print(f"[impressum] kinds {'+'.join(kinds)}: {int(skipped.sum())} own-website rows of other kinds left out")
     rows = gdf[need]
     if limit:
         rows = rows.head(limit)
     hosts = sorted(set(rows["website_host"].astype(str)))
-    cache = impcache.read(data_root, hosts=hosts)        # only the records of this run's hosts
+    # only the records of this run's hosts, and without the imprint texts unless they are re-read: the
+    # verdicts need the extracted fields only (the texts of 1.5 million hosts are ≈ 5 GB)
+    lean = None if reextract else [c for c in ["status", "final_host", "imp_url", "tokens", "postcodes", "checked_at",
+                                               *EXTRA_COLUMNS]]
+    cache = impcache.read(data_root, hosts=hosts, columns=lean)
     for c in ["host", "status", "final_host", "imp_url", "tokens", "postcodes", "text", "checked_at"] + [c for c in EXTRA_COLUMNS if c != "imp_url"]:
         if c not in cache.columns:
             cache[c] = None
@@ -710,13 +723,13 @@ def run(data_root: Path, scope: str, industrial_only: bool = True, limit: int | 
         if not new:
             return
         impcache.upsert(data_root, new)
-        cache = _merge_cache(cache, new)
+        cache = _merge_cache(cache, [{k: v for k, v in r.items() if k != "text"} for r in new])   # texts stay on disk
         new = []
 
     def prog(k: int) -> None:
         done[0] += k
         if done[0] % 200 < k or done[0] == len(todo):
-            print(f"[impressum] {done[0]}/{len(todo)} hosts ({time.time() - t0:.0f} s)")
+            print(f"[impressum] {done[0]}/{len(todo)} hosts ({time.time() - t0:.0f} s)", flush=True)
 
     # ``workers`` = fetch threads in total: processes of 4 threads each (the interpreter lock
     # made a single process CPU-bound at ≈ 3 hosts/s on the DE run)
