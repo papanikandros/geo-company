@@ -1250,6 +1250,21 @@ only, NOTHING written to the merged table yet — the integration needs its own 
         the DE table until then. Backup `companies_merged_DE_*.pre_imprint_map.parquet`.
         Afterwards: lost-site check, `web hunt --routes revive --no-group`, `web recheck
         --no-archive --no-group`, `web kin`, `web chains`.
+      - **Follow-up prepared 2026-12-31 (user go; NOT started — needs the end of the
+        imprint run and the user's go):** `r1231/de_followup.sh` runs, in order: check
+        of the imprint pass, retry of dead sites, second pass (plain + browser), `web
+        kin` + `web chains`, final counts; a backup before each step, the site check
+        after each; a finished step is skipped on a restart (`followup_done/`);
+        `de_followup.sh check` only counts. New for it: `--map-orgs` on `web hunt` and
+        `web recheck` (`recheck.map_organisations`: no register dataset among the
+        sources AND entity kind organisation — use it for every map-row run);
+        both stages are now restartable: imprints found are saved to the cache every
+        100 / 500 hosts (before, the retry and the second pass saved only at the very
+        end) and the hosts tried are kept in `web/progress_{revive,recheck}_<scope>.txt`
+        (`impcache.Progress`) until the table is written. `guard_sites.py <scope>
+        <backup suffix> [apply]` (job folder) = the lost-site check for ANY table,
+        replaces `guard_lost.py` (DE only) and `bremen_after.py`. Tests:
+        `tests/test_web_resume.py`.
       - Backups (Bremen): `*.pre_pass2`, `*.pre_chains`, `*.pre_browser`, `*.pre_kin2`. Scripts in
         `~/.claude/jobs/14a91bc8/tmp/r1231/` (`bremen_pass2.sh`, `bremen_browser.sh`,
         `bremen_after.py` = lost-site check for Bremen; `guard_lost.py` is hard-wired

@@ -307,18 +307,41 @@ def find_archived(session: requests.Session, host: str, courts=None, cities=None
 
 # --- run -------------------------------------------------------------------------------------
 
-def _pool(fn, hosts: list[str], workers: int, tag: str) -> dict[str, dict]:
+REGISTER_RE = "mastr|abwaerme|ied|assoc|ets"       # a register dataset among the row's sources
+
+
+def map_organisations(gdf: pd.DataFrame) -> pd.Series:
+    """Rows of the map sources alone (OpenStreetMap, Overture) whose entity kind is organisation."""
+    src = gdf["source"].astype("string").fillna("")
+    kind = gdf["entity_kind"].astype("string") if "entity_kind" in gdf.columns else pd.Series("organisation", index=gdf.index)
+    return (~src.str.contains(REGISTER_RE, regex=True)).astype(bool) & (kind == "organisation").fillna(False).astype(bool)
+
+
+def _pool(fn, hosts: list[str], workers: int, tag: str, save=None, progress=None) -> dict[str, dict]:
+    """``save(records)`` every 100 hosts and ``progress`` (the hosts tried): a restart continues, see `run`."""
     out: dict[str, dict] = {}
-    t0, done, errors = time.time(), 0, {}
+    t0, done, errors, fresh, tried = time.time(), 0, {}, [], []
+    if progress is not None and progress.done:
+        left = [h for h in hosts if f"{tag}:{h}" not in progress.done]
+        print(f"[recheck:{tag}] continuing: {len(hosts) - len(left)} hosts tried by an earlier start are skipped")
+        hosts = left
     with cf.ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
         for host, rec, err in ex.map(fn, hosts):
             done += 1
+            tried.append(f"{tag}:{host}")
             if rec is not None:
                 out[host] = rec
+                fresh.append(rec)
             if err:
                 errors[err] = errors.get(err, 0) + 1
             if done % 100 == 0 or done == len(hosts):
-                print(f"[recheck:{tag}] {done}/{len(hosts)} hosts, {len(out)} imprints found ({time.time() - t0:.0f} s)")
+                if save is not None and fresh:
+                    save(fresh)
+                    fresh = []
+                if progress is not None:
+                    progress.add(tried)
+                    tried = []
+                print(f"[recheck:{tag}] {done}/{len(hosts)} hosts, {len(out)} imprints found ({time.time() - t0:.0f} s)", flush=True)
     if errors:      # a failure of the tool itself must show — the first browser run failed silently
         print(f"[recheck:{tag}] errors: {dict(sorted(errors.items(), key=lambda kv: -kv[1])[:6])}")
     return out
@@ -326,8 +349,11 @@ def _pool(fn, hosts: list[str], workers: int, tag: str) -> dict[str, dict]:
 
 def run(data_root: Path, scope: str, source: str | None = None, workers: int = 16, browser: bool = True,
         browser_workers: int = 6, fetch: bool = True, dry_run: bool = False, archive: bool = True, static: bool = True,
-        group: bool = True) -> pd.DataFrame:
-    """``group=False``: a readable imprint that names another entity does NOT become a group site — the row keeps
+        group: bool = True, map_orgs: bool = False) -> pd.DataFrame:
+    """``map_orgs``: only organisation rows of the map sources (see `map_organisations`).
+    A long run can be stopped and started again: imprints found are saved to the cache every 100 hosts and
+    the hosts tried are remembered in `web/progress_recheck_<scope>.txt` until the table is written.
+    ``group=False``: a readable imprint that names another entity does NOT become a group site — the row keeps
     the verdict ``mismatch`` / ``plz``. For the map sources (OpenStreetMap, Overture), where the entity behind a
     trade name is often simply the operator and no group rule is decided yet."""
     import duckdb
@@ -340,6 +366,8 @@ def run(data_root: Path, scope: str, source: str | None = None, workers: int = 1
     # holds the 4 M-row table died at once (first run, 2026-12-03: 31 imprints on 2 157 hosts).
     verdicts = ", ".join(f"'{v}'" for v in RETRY_VERDICTS)
     like = f" AND source LIKE '%{source}%'" if source else ""
+    if map_orgs:
+        like += f" AND NOT regexp_matches(coalesce(source, ''), '{REGISTER_RE}') AND entity_kind = 'organisation'"
     pre = duckdb.connect().execute(
         f"""SELECT website_host, website_verified FROM read_parquet('{merged}') WHERE website IS NOT NULL
             AND website_host IS NOT NULL AND name IS NOT NULL AND website_verified IN ({verdicts}){like}""").fetchall()
@@ -364,6 +392,14 @@ def run(data_root: Path, scope: str, source: str | None = None, workers: int = 1
     if dry_run:
         return pd.DataFrame()
     new: dict[str, dict] = {}
+    progress = impcache.Progress(data_root, f"recheck_{scope}")
+
+    def save(found: list[dict]) -> None:
+        today_ = time.strftime("%Y-%m-%d")
+        for r in found:
+            r["checked_at"] = today_
+        impcache.upsert(data_root, found)
+
     if fetch:
         session = safefetch.session("recheck")
 
@@ -380,12 +416,12 @@ def run(data_root: Path, scope: str, source: str | None = None, workers: int = 1
                 return h, None, type(exc).__name__
 
         if static:
-            new.update(_pool(one_static, no_page, workers, "static"))
+            new.update(_pool(one_static, no_page, workers, "static", save, progress))
         if browser and BROWSER:
             todo = [h for h in no_page if h not in new] + blocked
             if static and no_page:
                 time.sleep(60)               # let the network settle after the parallel plain fetches
-            new.update(_pool(one_browser, todo, browser_workers, "browser"))
+            new.update(_pool(one_browser, todo, browser_workers, "browser", save, progress))
             if safefetch.GATE_ERRORS:        # the gate could not connect: our line, or the sites
                 print(f"[recheck:browser] gate: {dict(sorted(safefetch.GATE_ERRORS.items(), key=lambda kv: -kv[1]))}")
         if archive:
@@ -397,7 +433,7 @@ def run(data_root: Path, scope: str, source: str | None = None, workers: int = 1
 
             # only sites that answered us with a refusal: a site without an imprint today is
             # not confirmed by an old copy, and "robots" stays untouched
-            new.update(_pool(one_archive, [h for h in blocked if h not in new], 2, "archive"))
+            new.update(_pool(one_archive, [h for h in blocked if h not in new], 2, "archive", save, progress))
         if new:
             today = time.strftime("%Y-%m-%d")
             for r in new.values():
@@ -412,6 +448,8 @@ def run(data_root: Path, scope: str, source: str | None = None, workers: int = 1
             & gdf["website_verified"].isin(RETRY_VERDICTS + SOFT_ONLY))
     if source:
         need &= gdf["source"].astype("string").str.contains(source, regex=False).fillna(False)
+    if map_orgs:
+        need &= map_organisations(gdf)
     rows = gdf.index[need]
     today = time.strftime("%Y-%m-%d")
     compact: dict[str, str] = {}
@@ -455,7 +493,8 @@ def run(data_root: Path, scope: str, source: str | None = None, workers: int = 1
     print(f"[recheck] {dict(sorted(stats.items(), key=lambda kv: -kv[1]))} ({time.time() - t0:.0f} s)")
     for p in [*export.write_merged(gdf, data_root, scope), export.write_summary(gdf, data_root, scope, None, {})]:
         print(f"[out] {p}")
+    progress.clear()                          # the results are in the table: the next run starts fresh
     return gdf
 
 
-__all__ = ["find_rendered", "find_static", "render", "run", "soft_name"]
+__all__ = ["find_rendered", "find_static", "map_organisations", "render", "run", "soft_name"]

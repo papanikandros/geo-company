@@ -23,7 +23,7 @@ from pathlib import Path
 
 import pandas as pd
 
-__all__ = ["PARTS", "folder", "hosts", "part_of", "read", "split", "upsert"]
+__all__ = ["PARTS", "Progress", "folder", "hosts", "part_of", "read", "split", "upsert"]
 
 PARTS = 256
 _LISTS = ("tokens", "postcodes")
@@ -130,3 +130,29 @@ def upsert(data_root: Path, records: list[dict] | pd.DataFrame) -> int:
             g = pd.concat([pd.read_parquet(p), g], ignore_index=True)
         _write(p, _normalise(g))
     return len(new)
+
+
+class Progress:
+    """Hosts a long fetching step has already tried, kept in a text file (`web/progress_<name>.txt`), so
+    a restart after a crash or a reboot continues instead of trying a day's hosts again. The imprints found
+    are in the cache anyway; this file remembers the hosts where nothing was found. `clear()` when the
+    step's results are written to the table."""
+
+    def __init__(self, data_root: Path, name: str):
+        self.path = Path(data_root) / "geoextract" / "web" / f"progress_{name}.txt"
+        self.done: set[str] = set()
+        if self.path.exists():
+            self.done = {line.strip() for line in self.path.read_text().splitlines() if line.strip()}
+
+    def add(self, hosts: Iterable[str]) -> None:
+        new = [h for h in hosts if h not in self.done]
+        if not new:
+            return
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.path.open("a") as f:
+            f.write("".join(h + "\n" for h in new))
+        self.done.update(new)
+
+    def clear(self) -> None:
+        self.done = set()
+        self.path.unlink(missing_ok=True)

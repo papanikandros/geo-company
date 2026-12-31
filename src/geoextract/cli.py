@@ -141,6 +141,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_web_rc.add_argument("--no-browser", action="store_true", help="skip the Chromium retry")
     p_web_rc.add_argument("--no-static", action="store_true", help="skip the plain re-fetch")
     p_web_rc.add_argument("--no-group", action="store_true", help="an imprint naming another entity stays undecided (no group claim)")
+    p_web_rc.add_argument("--map-orgs", action="store_true",
+                          help="only organisation rows of the map sources (no register dataset, no objects / places)")
     p_web_rc.add_argument("--no-archive", action="store_true", help="skip the Internet Archive copy for sites that refuse the fetch")
     p_web_rc.add_argument("--no-fetch", action="store_true", help="only re-compare the imprints already cached")
     p_web_rc.add_argument("--dry-run", action="store_true", help="counts only, no fetch, no write")
@@ -180,6 +182,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_web_hu.add_argument("--workers", type=int, default=8)
     p_web_hu.add_argument("--dry-run", action="store_true", help="no fetch, no write")
     p_web_hu.add_argument("--no-group", action="store_true", help="revive: an imprint naming another entity stays undecided")
+    p_web_hu.add_argument("--map-orgs", action="store_true",
+                          help="only organisation rows of the map sources (no register dataset, no objects / places)")
     _add_common(p_web_hu)
     p_web_th = web_sub.add_parser("tophit", help="stage 3h: top search hit from the cached answers as website when the "
                                                  "site or the result names the company (no imprint proof needed)")
@@ -369,7 +373,7 @@ def main(argv: list[str] | None = None) -> int:
         web_recheck.run(_paths.data_root(args.data_dir), _config.scope_name(args.scope), source=args.source,
                         workers=args.workers, browser=not args.no_browser, browser_workers=args.browser_workers,
                         fetch=not args.no_fetch, dry_run=args.dry_run, archive=not args.no_archive,
-                        static=not args.no_static, group=not args.no_group)
+                        static=not args.no_static, group=not args.no_group, map_orgs=args.map_orgs)
         return 0
     if args.command == "web" and args.web_cmd == "kin":
         from pathlib import Path as _Path
@@ -419,7 +423,7 @@ def main(argv: list[str] | None = None) -> int:
         web_hunt.run(_paths.data_root(args.data_dir), _config.scope_name(args.scope),
                      sources=[s.strip() for s in args.sources.split(",") if s.strip()], wz_only=not args.all_mastr,
                      routes=tuple(r.strip() for r in args.routes.split(",")) if args.routes else web_hunt.ROUTES,
-                     workers=args.workers, dry_run=args.dry_run, group=not args.no_group)
+                     workers=args.workers, dry_run=args.dry_run, group=not args.no_group, map_orgs=args.map_orgs)
         return 0
     if args.command == "web" and args.web_cmd == "tophit":
         from pathlib import Path as _Path

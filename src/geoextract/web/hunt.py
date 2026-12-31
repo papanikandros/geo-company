@@ -57,7 +57,7 @@ GROUP_COMPANY_SHARE = 0.7
 MAX_TEXT_HOSTS = 3000      # a name word on more imprints than this is no handle for the text route
 
 
-def _target(gdf: pd.DataFrame, sources: list[str], wz_only: bool) -> pd.Series:
+def _target_rows(gdf: pd.DataFrame, sources: list[str], wz_only: bool) -> pd.Series:
     src = gdf["source"].astype("string")
     part = pd.Series(False, index=gdf.index)
     for s in sources:
@@ -72,12 +72,17 @@ def _other(host: str) -> str:
     return host[4:] if host.startswith("www.") else "www." + host
 
 
-def revive(data_root: Path, hosts: list[str], workers: int = 8) -> dict[str, int]:
+def revive(data_root: Path, hosts: list[str], workers: int = 8, progress: impcache.Progress | None = None) -> dict[str, int]:
     """Second fetch for cached ``dead`` / ``error`` hosts, also under the other spelling
-    (with / without ``www.``); a host that answers replaces its record. Returns counts."""
+    (with / without ``www.``); a host that answers replaces its record. Returns counts.
+    Saved every 500 hosts; with ``progress`` a restart skips the hosts already tried."""
     cache = impcache.read(data_root, hosts=[h for h in hosts if isinstance(h, str)], columns=["status"])
     status = dict(zip(cache["host"], cache["status"]))
     todo = sorted({h for h in hosts if isinstance(h, str) and status.get(h) in ("dead", "error")})
+    if progress is not None and progress.done:
+        left = [h for h in todo if h not in progress.done]
+        print(f"[hunt:revive] continuing: {len(todo) - len(left)} hosts tried by an earlier start are skipped")
+        todo = left
     if not todo:
         return {}
     courts, cities = impressum.known_courts(data_root), impressum.known_cities(data_root)
@@ -96,16 +101,21 @@ def revive(data_root: Path, hosts: list[str], workers: int = 8) -> dict[str, int
         rec["checked_at"] = time.strftime("%Y-%m-%d")
         return rec
 
-    t0, new, out = time.time(), [], collections.Counter()
+    t0, new, alive, mark, out = time.time(), [], 0, 0, collections.Counter()
     with cf.ThreadPoolExecutor(max_workers=workers) as ex:
         for k, rec in enumerate(ex.map(one, todo), 1):
             out[rec.get("status") or "dead"] += 1
             if rec.get("status") not in ("dead", "error"):
                 new.append(rec)
+                alive += 1
             if k % 500 == 0 or k == len(todo):
-                print(f"[hunt:revive] {k}/{len(todo)} hosts, {len(new)} alive again ({time.time() - t0:.0f} s)")
-    if new:
-        impcache.upsert(data_root, new)
+                if new:
+                    impcache.upsert(data_root, new)          # a crash or a stop loses at most 500 hosts
+                    new = []
+                if progress is not None:
+                    progress.add(todo[mark:k])
+                    mark = k
+                print(f"[hunt:revive] {k}/{len(todo)} hosts, {alive} alive again ({time.time() - t0:.0f} s)", flush=True)
     return dict(out)
 
 
@@ -212,7 +222,9 @@ def _write(gdf: pd.DataFrame, i, host: str, rec: dict, v: str, route: str, rel: 
 
 
 def run(data_root: Path, scope: str, sources: list[str], wz_only: bool = True, routes: tuple[str, ...] = ROUTES,
-        workers: int = 8, dry_run: bool = False, group: bool = True) -> pd.DataFrame:
+        workers: int = 8, dry_run: bool = False, group: bool = True, map_orgs: bool = False) -> pd.DataFrame:
+    """``map_orgs``: only rows of the map sources (no register dataset among the sources) whose entity kind is
+    organisation — the rule for OpenStreetMap / Overture: no imprint work on objects, places or unclear rows."""
     import geopandas as gpd
 
     from .. import export
@@ -226,6 +238,12 @@ def run(data_root: Path, scope: str, sources: list[str], wz_only: bool = True, r
     today = time.strftime("%Y-%m-%d")
     stats: collections.Counter = collections.Counter()
     compact: dict = {}
+    only_rows = recheck.map_organisations(gdf) if map_orgs else None
+
+    def _target(g: pd.DataFrame, srcs: list[str], wz: bool) -> pd.Series:      # the module's rule, narrowed
+        m = _target_rows(g, srcs, wz)
+        return m & only_rows if only_rows is not None else m
+
     need = _target(gdf, sources, wz_only)
     print(f"[hunt] {scope}: {int(need.sum())} rows / {gdf.loc[need, 'name'].nunique()} names without a verified site in "
           f"{'+'.join(sources)}{' (energy register: WZ code only)' if wz_only else ''}")
@@ -248,7 +266,8 @@ def run(data_root: Path, scope: str, sources: list[str], wz_only: bool = True, r
     if "revive" in routes and not dry_run:
         present = gdf.loc[need & gdf["website_host"].notna() & gdf["website_verified"].isin(["dead", "error"]), "website_host"]
         hosts = set(present) | {h for d in dom for h in contact._email_hosts(d)}
-        print(f"[hunt:revive] refetch counts {revive(data_root, sorted(hosts), workers)} ({time.time() - t0:.0f} s)")
+        progress = impcache.Progress(data_root, f"revive_{scope}")
+        print(f"[hunt:revive] refetch counts {revive(data_root, sorted(hosts), workers, progress)} ({time.time() - t0:.0f} s)")
     recs = load()
 
     def rec_of(h: object) -> dict | None:
@@ -429,6 +448,7 @@ def run(data_root: Path, scope: str, sources: list[str], wz_only: bool = True, r
         return gdf
     for p in [*export.write_merged(gdf, data_root, scope), export.write_summary(gdf, data_root, scope, None, {})]:
         print(f"[out] {p}")
+    impcache.Progress(data_root, f"revive_{scope}").clear()      # the results are in the table: the next run starts fresh
     return gdf
 
 
