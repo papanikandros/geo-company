@@ -114,6 +114,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_web_imp.add_argument("--all", action="store_true", help="all own-website rows (default: industrial only)")
     p_web_imp.add_argument("--organisations", action="store_true",
                            help="only rows of entity kind organisation (no objects, places or unclear rows)")
+    p_web_imp.add_argument("--unchecked", action="store_true",
+                           help="only rows without a verdict; rows judged by any earlier stage stay untouched")
     p_web_imp.add_argument("--limit", type=int, default=None)
     p_web_imp.add_argument("--workers", type=int, default=8)
     p_web_imp.add_argument("--refetch", action="store_true", help="ignore the host cache")
@@ -346,7 +348,8 @@ def main(argv: list[str] | None = None) -> int:
         from .web import impressum as web_impressum
         web_impressum.run(_paths.data_root(args.data_dir), _config.scope_name(args.scope),
                           industrial_only=not args.all, limit=args.limit, workers=args.workers, refetch=args.refetch,
-                          reextract=args.reextract, kinds=("organisation",) if args.organisations else None)
+                          reextract=args.reextract, kinds=("organisation",) if args.organisations else None,
+                          unchecked_only=args.unchecked)
         return 0
     if args.command == "web" and args.web_cmd == "contact":
         from . import config as _config

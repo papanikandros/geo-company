@@ -1238,6 +1238,18 @@ only, NOTHING written to the merged table yet — the integration needs its own 
         Imprint run with `--organisations`: 1 895 476 never-checked rows on
         **1 503 731 hosts**; 19 406 hosts sit only on object / unclear rows and are
         skipped. Backup `companies_merged_DE_*.pre_kinds2.parquet`.
+      - **GERMANY IMPRINT RUN STARTED 2026-12-31 01:03 (user go):** `web impressum
+        --scope DE --all --organisations --unchecked --workers 16`, detached
+        (`r1231/de_imprint.sh`, log `de_imprint.log`, process id in `de_imprint.pid`).
+        `--unchecked` (new, `unchecked_only`): only rows WITHOUT a verdict — a plain
+        `--all` run re-judges every own-website row and would overwrite the second
+        pass, the judgements and the hand checks on the register rows (143 058 judged
+        rows left alone). 1 503 731 hosts, 1 425 142 to fetch, ≈ 3.3 hosts per second
+        → ≈ 5 days. The cache is saved every 500 hosts; after a stop run the same
+        script again. The table is written only at the END: NO other writing stage on
+        the DE table until then. Backup `companies_merged_DE_*.pre_imprint_map.parquet`.
+        Afterwards: lost-site check, `web hunt --routes revive --no-group`, `web recheck
+        --no-archive --no-group`, `web kin`, `web chains`.
       - Backups (Bremen): `*.pre_pass2`, `*.pre_chains`, `*.pre_browser`, `*.pre_kin2`. Scripts in
         `~/.claude/jobs/14a91bc8/tmp/r1231/` (`bremen_pass2.sh`, `bremen_browser.sh`,
         `bremen_after.py` = lost-site check for Bremen; `guard_lost.py` is hard-wired

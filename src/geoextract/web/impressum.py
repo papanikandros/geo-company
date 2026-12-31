@@ -671,9 +671,12 @@ def fetch_hosts(data_root: Path, hosts: list[str], workers: int = 8, tag: str = 
 
 def run(data_root: Path, scope: str, industrial_only: bool = True, limit: int | None = None,
         workers: int = 8, refetch: bool = False, reextract: bool = False,
-        kinds: tuple[str, ...] | None = None) -> pd.DataFrame:
+        kinds: tuple[str, ...] | None = None, unchecked_only: bool = False) -> pd.DataFrame:
     """``kinds``: only rows whose `entity_kind` is one of these (("organisation",) = no objects, no places,
-    no unclear rows — user rule 2026-12-31 for the map sources). None = no filter."""
+    no unclear rows — user rule 2026-12-31 for the map sources). None = no filter.
+    ``unchecked_only``: only rows that carry no verdict yet. Without it the run re-judges EVERY own-website
+    row by the plain rule and overwrites what the second pass, the language-model judgement or a hand check
+    wrote — never run it without this switch on a table those stages have worked on."""
     import geopandas as gpd
 
     from .. import export
@@ -688,6 +691,10 @@ def run(data_root: Path, scope: str, industrial_only: bool = True, limit: int | 
         skipped = need & ~gdf["entity_kind"].isin(kinds).fillna(False)
         need &= ~skipped
         print(f"[impressum] kinds {'+'.join(kinds)}: {int(skipped.sum())} own-website rows of other kinds left out")
+    if unchecked_only and "website_verified" in gdf.columns:
+        judged = need & gdf["website_verified"].notna()
+        need &= ~judged
+        print(f"[impressum] unchecked only: {int(judged.sum())} rows that already carry a verdict stay as they are")
     rows = gdf[need]
     if limit:
         rows = rows.head(limit)
